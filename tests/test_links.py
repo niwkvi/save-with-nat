@@ -1,0 +1,86 @@
+"""Which links the bot takes, and what they become."""
+
+from __future__ import annotations
+
+import pytest
+
+from save_bot.links import Link, Unsupported, find_link
+
+REEL = "https://www.instagram.com/reel/Example123/"
+TIKTOK = "https://www.tiktok.com/@nat.k/video/7234567890123456789"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("https://instagram.com/reel/Example123/?igsh=tracking", Link("instagram", REEL)),
+        ("https://www.instagram.com/reels/Example123", Link("instagram", REEL)),
+        ("https://m.instagram.com/nat/reel/Example123/", Link("instagram", REEL)),
+        ("http://www.instagram.com/reel/Example123/", Link("instagram", REEL)),
+        (
+            "https://www.instagram.com/p/Post_123-x/",
+            Link("instagram", "https://www.instagram.com/p/Post_123-x/"),
+        ),
+        ("https://www.instagram.com/tv/Clip1/", Link("instagram", "https://www.instagram.com/tv/Clip1/")),
+        (
+            "https://www.instagram.com/share/reel/BAtoken9/?utm_source=ig",
+            Link("instagram", "https://www.instagram.com/share/reel/BAtoken9/", share=True),
+        ),
+        (
+            "https://instagram.com/share/BAtoken9",
+            Link("instagram", "https://www.instagram.com/share/BAtoken9/", share=True),
+        ),
+        (TIKTOK + "?is_from_webapp=1&sender_device=pc", Link("tiktok", TIKTOK)),
+        (
+            "https://m.tiktok.com/v/7234567890123456789.html",
+            Link("tiktok", "https://www.tiktok.com/@/video/7234567890123456789"),
+        ),
+        ("https://vm.tiktok.com/ZMabc123/", Link("tiktok", "https://vm.tiktok.com/ZMabc123/")),
+        ("https://vt.tiktok.com/ZSabc123", Link("tiktok", "https://vt.tiktok.com/ZSabc123/")),
+        ("https://www.tiktok.com/t/ZTabc123", Link("tiktok", "https://www.tiktok.com/t/ZTabc123/")),
+        # shared from an app, with words around the link and punctuation after it
+        (
+            "Look at this one https://vm.tiktok.com/ZMabc123/.",
+            Link("tiktok", "https://vm.tiktok.com/ZMabc123/"),
+        ),
+        ("first https://example.com/x then " + REEL, Link("instagram", REEL)),
+    ],
+)
+def test_finds_and_cleans_links(text: str, expected: Link) -> None:
+    assert find_link(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "no link here",
+        "https://example.com/reel/Example123/",
+        "https://tiktok.com.evil.example/@nat/video/1",
+        "https://evil.example/?u=https%3A%2F%2Fwww.instagram.com%2Freel%2FX",
+        "https://nat@instagram.com.evil.example/reel/Example123/",
+        "ftp://www.instagram.com/reel/Example123/",
+        "https://instagram.com:8443/reel/Example123/",
+        "https://evil.example@instagram.com/reel/Example123/",
+        "https://www.threads.com/@nat/post/ABC",
+    ],
+)
+def test_ignores_other_sites(text: str) -> None:
+    assert find_link(text) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://www.instagram.com/stories/nat/1234/",
+        "https://www.instagram.com/nat/",
+        "https://www.tiktok.com/@nat/photo/7234567890123456789",
+        "https://www.tiktok.com/@nat",
+    ],
+)
+def test_platform_links_it_cannot_save_yet(text: str) -> None:
+    with pytest.raises(Unsupported):
+        find_link(text)
+
+
+def test_a_supported_link_wins_over_an_unsupported_one() -> None:
+    assert find_link("https://www.tiktok.com/@nat/photo/1 and " + REEL) == Link("instagram", REEL)

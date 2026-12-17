@@ -1,0 +1,65 @@
+"""Settings loaded from the environment or a .env file."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import find_dotenv, load_dotenv
+
+# search from the working directory: an installed package lives far from the project's .env
+load_dotenv(find_dotenv(usecwd=True))
+
+# Telegram's cloud Bot API takes uploads up to 50 MB; a local Bot API server takes up to 2000 MB
+CLOUD_UPLOAD_LIMIT = 50 * 1024 * 1024
+LOCAL_UPLOAD_LIMIT = 2000 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Config:
+    bot_token: str
+    allowed_users: frozenset[int]  # empty: anyone can use the bot
+    max_parallel_jobs: int
+    cookies: Path | None  # a cookies.txt export, for posts Instagram shows only to a signed-in visitor
+    proxy: str | None  # for yt-dlp, where a platform is blocked or limits the server's IP
+    bot_api_url: str | None  # a local Bot API server, which lifts the upload limit
+    port: int | None  # set by hosts like Render: with webhook_url, the webhook listens on it
+    webhook_url: str | None  # public address: with it the bot takes updates by webhook instead of polling
+    take_over_webhook: bool  # let polling clear a webhook that is set, e.g. when moving off a host
+    admin_chat_id: int | None  # where unexpected errors are reported, if set
+
+    @property
+    def upload_limit(self) -> int:
+        return LOCAL_UPLOAD_LIMIT if self.bot_api_url else CLOUD_UPLOAD_LIMIT
+
+
+def user_ids(raw: str) -> frozenset[int]:
+    try:
+        return frozenset(int(part) for part in raw.replace(",", " ").split())
+    except ValueError:
+        raise SystemExit("ALLOWED_USERS must be numeric Telegram user ids, separated by commas.") from None
+
+
+def load_config() -> Config:
+    token = os.getenv("BOT_TOKEN", "").strip()
+    if not token:
+        raise SystemExit("BOT_TOKEN is not set. Put it in .env or the environment.")
+    cookies = os.getenv("COOKIES_FILE", "").strip()
+    if cookies and not Path(cookies).is_file():
+        raise SystemExit(f"COOKIES_FILE points to {cookies}, which is not a file.")
+    # Render sets RENDER_EXTERNAL_URL itself, so there the webhook needs no extra setting
+    webhook = os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or ""
+    return Config(
+        bot_token=token,
+        allowed_users=user_ids(os.getenv("ALLOWED_USERS", "")),
+        # zero would leave the download semaphore with no slots and hang every request
+        max_parallel_jobs=max(1, int(os.getenv("MAX_PARALLEL_JOBS", "3"))),
+        cookies=Path(cookies) if cookies else None,
+        proxy=os.getenv("PROXY", "").strip() or None,
+        bot_api_url=os.getenv("BOT_API_URL", "").strip().rstrip("/") or None,
+        port=int(os.environ["PORT"]) if os.getenv("PORT") else None,
+        webhook_url=webhook.strip().rstrip("/") or None,
+        take_over_webhook=os.getenv("TAKE_OVER_WEBHOOK", "").strip().lower() in ("1", "true", "yes"),
+        admin_chat_id=int(os.environ["ADMIN_CHAT_ID"]) if os.getenv("ADMIN_CHAT_ID", "").strip() else None,
+    )

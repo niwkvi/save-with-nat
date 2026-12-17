@@ -1,0 +1,38 @@
+[project]
+name = "save-bot"
+version = "0.1.0"
+description = "Save with Nat: a Telegram bot that turns Instagram and TikTok links into the videos themselves"
+readme = "README.md"
+authors = [
+    { name = "niwkvi" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "aiogram>=3.34.0",
+    "imageio-ffmpeg>=0.8.2",
+    "python-dotenv>=1.2.4",
+    # curl-cffi lets yt-dlp look like a browser, which TikTok and Instagram increasingly require
+    "yt-dlp[default,curl-cffi]>=2026.12.12",
+]
+
+[project.scripts]
+save-bot = "save_bot:main"
+
+[build-system]
+requires = ["uv_build>=0.12.17,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "B", "I", "UP", "SIM", "RET", "ASYNC", "RUF"]
+# user-facing texts intentionally use typographic dashes and symbols
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

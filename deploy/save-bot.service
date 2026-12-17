@@ -1,0 +1,18 @@
+# systemd unit for a plain VM (Oracle Cloud / Google Cloud e2-micro).
+# Install: sudo cp deploy/save-bot.service /etc/systemd/system/ && sudo systemctl enable --now save-bot
+[Unit]
+Description=Save with Nat Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/save_bot
+EnvironmentFile=/home/ubuntu/save_bot/.env
+ExecStart=/home/ubuntu/save_bot/.venv/bin/save-bot
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

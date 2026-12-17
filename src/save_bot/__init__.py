@@ -1,0 +1,155 @@
+"""Save with Nat: a Telegram bot that turns Instagram and TikTok links into the videos themselves."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import logging
+
+from aiogram import Bot, Dispatcher, F, Router
+from aiogram.client.default import DefaultBotProperties
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.client.telegram import TelegramAPIServer
+from aiogram.enums import ChatType, ParseMode
+from aiogram.exceptions import TelegramAPIError, TelegramUnauthorizedError
+from aiogram.types import BotCommand, LinkPreviewOptions, Message
+from aiogram.webhook.aiohttp_server import SimpleRequestHandler
+from aiohttp import web
+
+from . import handlers, ui
+from .config import Config, load_config
+
+COMMANDS = [
+    BotCommand(command="start", description="Start"),
+    BotCommand(command="help", description="How it works"),
+]
+# shown in an empty chat with the bot, under the picture set in @BotFather
+DESCRIPTION = "\n\n".join(
+    (
+        "Send a link to an Instagram reel or a TikTok video, and get the video itself back",
+        "No ads, no watermarks added, nothing in between",
+    )
+)
+SHORT_DESCRIPTION = "Reels and TikToks, saved straight into Telegram"
+
+
+async def setup_profile(bot: Bot) -> None:
+    try:
+        await bot.set_my_commands(COMMANDS)
+        if (await bot.get_my_description()).description != DESCRIPTION:
+            await bot.set_my_description(DESCRIPTION)
+        if (await bot.get_my_short_description()).short_description != SHORT_DESCRIPTION:
+            await bot.set_my_short_description(SHORT_DESCRIPTION)
+    except TelegramAPIError as exc:  # profile setup is cosmetic and must not block startup
+        logging.warning("Could not update bot profile: %s", exc)
+
+
+def gate(allowed: frozenset[int]) -> Router:
+    """With ALLOWED_USERS set, everyone else gets one polite line and nothing is downloaded for them."""
+    router = Router(name="gate")
+
+    @router.message(~F.from_user.id.in_(allowed))
+    async def private(message: Message) -> None:
+        await message.answer(ui.PRIVATE)
+
+    return router
+
+
+def build_dispatcher(config: Config) -> Dispatcher:
+    """Wire handlers and dependencies."""
+    dp = Dispatcher()
+    dp["config"] = config
+    dp["jobs"] = handlers.Jobs(config.max_parallel_jobs)
+    dp["admin_chat_id"] = config.admin_chat_id
+    # links posted in a group are not meant for the bot
+    dp.message.filter(F.chat.type == ChatType.PRIVATE)
+    dp.errors.register(handlers.on_error)
+    if config.allowed_users:
+        dp.include_router(gate(config.allowed_users))
+    dp.include_router(handlers.build_router())
+    return dp
+
+
+WEBHOOK_PATH = "/webhook"
+
+
+def webhook_secret(token: str) -> str:
+    """Telegram sends it with every update, so the webhook ignores anyone else. Made from the token."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def web_app(dp: Dispatcher, bot: Bot) -> web.Application:
+    """The webhook, and a status page on / for uptime monitors."""
+
+    async def page(_: web.Request) -> web.Response:
+        return web.Response(text="Save with Nat ♡ running")
+
+    app = web.Application()
+    app.router.add_get("/", page)
+    # updates are handled in the background, so Telegram gets its answer at once
+    SimpleRequestHandler(dp, bot, secret_token=webhook_secret(bot.token)).register(app, path=WEBHOOK_PATH)
+    return app
+
+
+async def prepare_polling(bot: Bot, take_over: bool) -> None:
+    """Polling and a webhook can't coexist. A webhook that is set means the bot runs somewhere else,
+    and polling here would take its updates away, so it is only cleared when asked to."""
+    url = (await bot.get_webhook_info()).url
+    if url and not take_over:
+        raise SystemExit(
+            f"This token is already served by a webhook at {url}. Polling here would take its updates "
+            "away. Use a separate test bot for local runs, or set TAKE_OVER_WEBHOOK=1 to move the bot here."
+        )
+    await bot.delete_webhook()
+
+
+async def serve(port: int, app: web.Application) -> web.AppRunner:
+    """Some hosts only keep a service that answers HTTP on $PORT."""
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "0.0.0.0", port).start()
+    return runner
+
+
+async def run() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    config = load_config()
+    dp = build_dispatcher(config)
+    defaults = DefaultBotProperties(
+        parse_mode=ParseMode.HTML, link_preview=LinkPreviewOptions(is_disabled=True)
+    )
+    session = None
+    if config.bot_api_url:
+        # a local Bot API server takes files up to 2000 MB instead of 50; uploads can take a while
+        session = AiohttpSession(
+            api=TelegramAPIServer.from_base(config.bot_api_url, is_local=True), timeout=600
+        )
+    # the context manager closes the HTTP session even when startup fails
+    async with Bot(config.bot_token, session=session, default=defaults) as bot:
+        try:
+            me = await bot.me()
+        except TelegramUnauthorizedError:
+            raise SystemExit("Telegram rejected BOT_TOKEN. Check the token from @BotFather.") from None
+        logging.info("Running as @%s", me.username)
+        await setup_profile(bot)
+        if config.port and config.webhook_url:
+            # Telegram posts every update to the bot's address; on a host that sleeps when idle
+            # (Render's free plan) that also wakes it up. The webhook stays set while asleep
+            runner = await serve(config.port, web_app(dp, bot))
+            await bot.set_webhook(
+                config.webhook_url + WEBHOOK_PATH,
+                secret_token=webhook_secret(bot.token),
+                allowed_updates=dp.resolve_used_update_types(),
+            )
+            logging.info("Taking updates by webhook at %s%s", config.webhook_url, WEBHOOK_PATH)
+            try:
+                await asyncio.Event().wait()  # serve until the process is stopped
+            finally:
+                await runner.cleanup()
+            return
+        await prepare_polling(bot, config.take_over_webhook)
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+
+
+def main() -> None:
+    asyncio.run(run())

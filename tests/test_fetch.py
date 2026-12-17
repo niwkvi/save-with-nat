@@ -1,0 +1,172 @@
+"""The download step, with yt-dlp replaced by a stand-in that writes what it would have."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from save_bot import fetch
+from save_bot.links import Link
+
+REEL = Link("instagram", "https://www.instagram.com/reel/Example123/")
+TIKTOK = Link("tiktok", "https://www.tiktok.com/@nat/video/1")
+LIMIT = 1000
+
+
+def fake_ytdlp(info: dict, video: int | None):
+    """A process that leaves an info file and, if given a size, a video of that many bytes."""
+
+    async def spawn(*args, cwd, **_):
+        directory = Path(cwd)
+        (directory / "video.info.json").write_text(json.dumps(info))
+        if video is not None:
+            (directory / "video.mp4").write_bytes(b"\0" * video)
+        process = AsyncMock()
+        process.communicate.return_value = (b"", b"ERROR: [Instagram] Example123: something broke")
+        process.returncode = 0 if video is not None else 1
+        spawn.args = args
+        return process
+
+    return spawn
+
+
+def run(link: Link, tmp_path: Path, spawn, **kwargs) -> fetch.Video:
+    probe = AsyncMock(return_value=(720, 1280, 12))
+    with (
+        patch("save_bot.fetch.asyncio.create_subprocess_exec", side_effect=spawn),
+        patch.object(fetch, "probe", probe),
+    ):
+        return asyncio.run(fetch.fetch_video(link, tmp_path, LIMIT, **kwargs))
+
+
+@pytest.mark.parametrize(("link", "extractors"), [(REEL, "instagram"), (TIKTOK, "tiktok,vm.tiktok")])
+def test_returns_the_video_with_its_shape(tmp_path: Path, link: Link, extractors: str) -> None:
+    spawn = fake_ytdlp({"vcodec": "avc1", "width": None}, video=500)
+    video = run(link, tmp_path, spawn)
+    assert video == fetch.Video(tmp_path / "video.mp4", 720, 1280, 12)
+    args = spawn.args
+    # only the platform's own extractors, and the link can't be read as an option
+    assert args[args.index("--use-extractors") + 1] == extractors
+    assert args[-2:] == ("--", link.url)
+    assert args[args.index("--max-filesize") + 1] == str(LIMIT)
+
+
+def test_passes_cookies_as_a_private_copy_and_the_proxy(tmp_path: Path) -> None:
+    jar = tmp_path / "jar.txt"
+    jar.write_text("# Netscape HTTP Cookie File\n")
+    work = tmp_path / "work"
+    work.mkdir()
+    spawn = fake_ytdlp({"vcodec": "avc1"}, video=10)
+    run(REEL, work, spawn, cookies=jar, proxy="socks5://localhost:1080")
+    args = spawn.args
+    assert args[args.index("--cookies") + 1] == str(work / "cookies.txt")
+    assert args[args.index("--proxy") + 1] == "socks5://localhost:1080"
+
+
+def test_a_photo_post_is_not_a_video(tmp_path: Path) -> None:
+    # yt-dlp takes only the sound of a TikTok photo post
+    with pytest.raises(fetch.NoVideo):
+        run(TIKTOK, tmp_path, fake_ytdlp({"vcodec": "none", "acodec": "mp3"}, video=10))
+
+
+def test_too_large(tmp_path: Path) -> None:
+    with pytest.raises(fetch.TooLarge):
+        run(REEL, tmp_path, fake_ytdlp({"vcodec": "avc1"}, video=LIMIT + 1))
+
+
+def test_skipped_by_max_filesize_is_too_large(tmp_path: Path) -> None:
+    info = {"requested_formats": [{"filesize": LIMIT}, {"filesize_approx": 10}]}
+    with pytest.raises(fetch.TooLarge):
+        run(REEL, tmp_path, fake_ytdlp(info, video=None))
+
+
+def test_nothing_downloaded(tmp_path: Path) -> None:
+    with pytest.raises(fetch.FetchError) as error:
+        run(REEL, tmp_path, fake_ytdlp({}, video=None))
+    assert type(error.value) is fetch.FetchError
+
+
+def test_cancelling_kills_the_whole_process_group(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        started = asyncio.Event()
+
+        async def hang():
+            started.set()
+            await asyncio.sleep(100)
+
+        process = AsyncMock(pid=54321)
+        process.communicate.side_effect = hang
+        with (
+            patch("save_bot.fetch.asyncio.create_subprocess_exec", AsyncMock(return_value=process)),
+            patch("save_bot.fetch.os.killpg") as kill,
+        ):
+            task = asyncio.create_task(fetch.fetch_video(REEL, tmp_path, LIMIT))
+            await started.wait()
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            kill.assert_called_once()
+            assert kill.call_args.args[0] == 54321
+
+    asyncio.run(scenario())
+
+
+def test_probe_reads_shape_and_duration(tmp_path: Path) -> None:
+    stderr = (
+        b"  Duration: 00:01:02.60, start: 0.000000, bitrate: 1000 kb/s\n"
+        b"  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p, 720x1280, 30 fps\n"
+    )
+    process = AsyncMock()
+    process.communicate.return_value = (b"", stderr)
+    with patch("save_bot.fetch.asyncio.create_subprocess_exec", AsyncMock(return_value=process)):
+        assert asyncio.run(fetch.probe(tmp_path / "video.mp4")) == (720, 1280, 63)
+
+
+def test_share_links_are_followed_to_the_post() -> None:
+    share = Link("instagram", "https://www.instagram.com/share/reel/BAtoken/", share=True)
+    response = AsyncMock(url="https://www.instagram.com/reel/Example123/?igsh=x")
+    response.content.read.return_value = b"<html></html>"
+    with patch("save_bot.fetch.aiohttp.ClientSession", FakeSession(response)):
+        assert asyncio.run(fetch.resolve(share)) == REEL
+
+
+def test_share_link_found_in_the_page() -> None:
+    share = Link("instagram", "https://www.instagram.com/share/BAtoken/", share=True)
+    response = AsyncMock(url=share.url)
+    response.content.read.return_value = (
+        b'<link rel="canonical" href="https://www.instagram.com/reel/Example123/">'
+    )
+    with patch("save_bot.fetch.aiohttp.ClientSession", FakeSession(response)):
+        assert asyncio.run(fetch.resolve(share)) == REEL
+
+
+class FakeSession:
+    """aiohttp.ClientSession for one response: the session and the request are both context managers."""
+
+    def __init__(self, response) -> None:
+        self.response = response
+
+    def __call__(self, *_, **__):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_) -> None:
+        return None
+
+    def get(self, *_, **__):
+        outer = self
+
+        class Request:
+            async def __aenter__(self):
+                return outer.response
+
+            async def __aexit__(self, *_) -> None:
+                return None
+
+        return Request()

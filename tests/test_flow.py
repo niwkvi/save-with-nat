@@ -414,3 +414,11 @@ def test_a_text_button_on_a_message_whose_buttons_are_gone() -> None:
     answered, text = asyncio.run(scenario())
     assert isinstance(answered, AnswerCallbackQuery)
     assert text.text == "<b>@nat.k</b>\n\nHello"
+
+
+def test_every_answer_to_a_link_still_comes_if_the_link_was_deleted() -> None:
+    for fake in (sample, AsyncMock(side_effect=fetch.FetchError("x"))):
+        calls = asyncio.run(deliver([message(REEL)], fake))
+        assert all(c.reply_parameters.allow_sending_without_reply for c in calls)
+    calls = asyncio.run(deliver([message("https://www.instagram.com/stories/nat/1/")], sample))
+    assert calls[0].reply_parameters.allow_sending_without_reply

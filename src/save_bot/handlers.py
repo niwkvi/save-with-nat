@@ -92,6 +92,11 @@ def build_router() -> Router:
     return router
 
 
+def replying(message: Message) -> ReplyParameters:
+    """An answer quotes the message it is for, and still comes if that message was deleted meanwhile."""
+    return ReplyParameters(message_id=message.message_id, allow_sending_without_reply=True)
+
+
 async def cmd_start(message: Message) -> None:
     await message.answer(ui.WELCOME)
 
@@ -104,14 +109,14 @@ async def on_text(message: Message, bot: Bot, config: Config, jobs: Jobs, texts:
     try:
         link = find_link(message.text or message.caption or "")
     except Unsupported:
-        await message.reply(ui.NOT_YET)
+        await message.answer(ui.NOT_YET, reply_parameters=replying(message))
         return
     if not link:
         await message.answer(ui.NO_LINK)
         return
     user_id = message.from_user.id
     if jobs.per_user[user_id] >= PER_USER:
-        await message.reply(ui.BUSY)
+        await message.answer(ui.BUSY, reply_parameters=replying(message))
         return
     jobs.start(user_id)
     try:
@@ -121,7 +126,7 @@ async def on_text(message: Message, bot: Bot, config: Config, jobs: Jobs, texts:
 
 
 async def save(message: Message, bot: Bot, link: Link, config: Config, jobs: Jobs, texts: Texts) -> None:
-    reply = ReplyParameters(message_id=message.message_id, allow_sending_without_reply=True)
+    reply = replying(message)
     async with Status(bot, message.chat.id) as status:
         with TemporaryDirectory(prefix="save-bot-") as temp:
             try:
@@ -132,7 +137,9 @@ async def save(message: Message, bot: Bot, link: Link, config: Config, jobs: Job
                 await status.stop()
                 if not isinstance(exc, (fetch.NoVideo, fetch.TooLarge)):
                     logger.warning("Nothing to send for %s: %s", link.url, exc)
-                await message.reply(failure(exc), reply_markup=ui.original_kb(link.url))
+                await message.answer(
+                    failure(exc), reply_markup=ui.original_kb(link.url), reply_parameters=reply
+                )
                 return
             await status.switch(sending(found))
             try:
@@ -140,7 +147,9 @@ async def save(message: Message, bot: Bot, link: Link, config: Config, jobs: Job
             except TelegramAPIError as exc:
                 await status.stop()
                 logger.warning("Telegram refused what came from %s: %s", link.url, exc)
-                await message.reply(ui.NOT_SENT, reply_markup=ui.original_kb(link.url))
+                await message.answer(
+                    ui.NOT_SENT, reply_markup=ui.original_kb(link.url), reply_parameters=reply
+                )
 
 
 def failure(exc: fetch.FetchError) -> str:
@@ -213,7 +222,7 @@ async def on_text_button(query: CallbackQuery, callback_data: ui.TextCB, texts: 
         return
     await query.answer()
     for page in ui.pages(post):
-        await query.message.reply(page)
+        await query.message.answer(page, reply_parameters=replying(query.message))
     if not query.message.reply_markup:
         return
     rest = [

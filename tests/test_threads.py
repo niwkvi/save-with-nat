@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 from save_bot import threads
+from save_bot.fetch import FetchError
 from save_bot.links import Link
 
 # the shape of a real embed page, with made-up content: an avatar outside the media, a carousel inside
@@ -62,6 +63,7 @@ class Session:
     def __init__(self, files: dict[str, Response]) -> None:
         self.files = files
         self.asked: list[str] = []
+        self.cookies: list[str | None] = []
 
     def __call__(self, *_, **__):
         return self
@@ -72,8 +74,13 @@ class Session:
     async def __aexit__(self, *_) -> None:
         return None
 
-    def get(self, url, **_):
-        self.asked.append(str(url))
+    def get(self, url, headers=None, **_):
+        """With a Cookie header, the page served under "signed in <url>" comes first."""
+        cookie = (headers or {}).get("Cookie")
+        self.asked.append(f"signed in {url}" if cookie else str(url))
+        self.cookies.append(cookie)
+        if cookie and f"signed in {url}" in self.files:
+            return self.files[f"signed in {url}"]
         return self.files.get(str(url), Response(404, b""))
 
 
@@ -111,3 +118,64 @@ def test_media_over_the_limit_is_left_out(tmp_path: Path) -> None:
     assert post.media == []
     assert post.text == "Hi"
     assert list(tmp_path.iterdir()) == []
+
+
+HIDDEN = '<div class="EmbedError"><span class="ErrorText">Thread not available</span></div>'
+POST_URL = "https://www.threads.com/@nat.k/post/DhPost_1"
+
+
+def jar(tmp_path: Path) -> Path:
+    path = tmp_path / "cookies-threads.txt"
+    path.write_text(
+        "# Netscape HTTP Cookie File\n"
+        ".threads.com\tTRUE\t/\tTRUE\t2000000000\tsessionid\tabc%3A1\n"
+        ".threads.com\tTRUE\t/\tTRUE\t2000000000\tcsrftoken\txyz\n"
+        ".instagram.com\tTRUE\t/\tTRUE\t2000000000\tsessionid\tnot-for-threads\n"
+    )
+    return path
+
+
+def fetch_hidden(tmp_path: Path, cookies: Path | None) -> tuple[Session, object]:
+    work = tmp_path / "work"
+    work.mkdir()
+    session = Session(
+        {
+            POST_URL + "/embed": Response(200, HIDDEN.encode()),
+            f"signed in {POST_URL}/embed": Response(200, PAGE.encode()),
+            "https://cdn.example/clip.mp4?a=1&oh=x%3D": Response(200, b"v" * 300),
+            "https://cdn.example/photo.jpg": Response(200, b"p" * 20),
+        }
+    )
+    link = Link("threads", POST_URL)
+    probe = AsyncMock(return_value=(720, 1280, 39))
+    with patch("save_bot.threads.aiohttp.ClientSession", session), patch.object(threads, "probe", probe):
+        try:
+            return session, asyncio.run(threads.fetch_post(link, work, 1000, cookies=cookies))
+        except FetchError as exc:
+            return session, exc
+
+
+def test_a_hidden_post_is_asked_for_again_signed_in(tmp_path: Path) -> None:
+    session, post = fetch_hidden(tmp_path, jar(tmp_path))
+    assert len(post.media) == 2
+    # first as a visitor, then signed in, with the threads.com cookies only
+    assert session.asked[:2] == [POST_URL + "/embed", f"signed in {POST_URL}/embed"]
+    assert session.cookies[1] == "sessionid=abc%3A1; csrftoken=xyz"
+    # the photos and videos are fetched without them
+    assert session.cookies[2:] == [None, None, None]
+
+
+def test_a_hidden_post_without_cookies_cannot_be_read(tmp_path: Path) -> None:
+    session, result = fetch_hidden(tmp_path, None)
+    assert isinstance(result, FetchError)
+    assert session.asked == [POST_URL + "/embed"]
+
+
+def test_a_public_post_never_uses_the_cookies(tmp_path: Path) -> None:
+    session = Session({POST_URL + "/embed": Response(200, PAGE.encode())})
+    with (
+        patch("save_bot.threads.aiohttp.ClientSession", session),
+        patch.object(threads, "probe", AsyncMock(return_value=(1, 1, 1))),
+    ):
+        asyncio.run(threads.fetch_post(Link("threads", POST_URL), tmp_path, 1000, cookies=jar(tmp_path)))
+    assert not any(session.cookies)

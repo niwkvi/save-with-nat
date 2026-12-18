@@ -29,6 +29,8 @@ class Config:
     webhook_url: str | None  # public address: with it the bot takes updates by webhook instead of polling
     take_over_webhook: bool  # let polling clear a webhook that is set, e.g. when moving off a host
     admin_chat_id: int | None  # where unexpected errors are reported, if set
+    # a cookies.txt export from threads.com, for posts Threads shows only to a signed-in visitor
+    threads_cookies: Path | None = None
 
     def proxy_to(self, platform: str) -> str | None:
         return self.proxy if platform in self.proxy_for else None
@@ -55,13 +57,18 @@ def number(name: str, default: int | None = None) -> int | None:
         raise SystemExit(f"{name} must be a whole number, not {raw!r}.") from None
 
 
+def cookie_file(name: str) -> Path | None:
+    raw = os.getenv(name, "").strip()
+    if raw and not Path(raw).is_file():
+        raise SystemExit(f"{name} points to {raw}, which is not a file.")
+    return Path(raw) if raw else None
+
+
 def load_config() -> Config:
     token = os.getenv("BOT_TOKEN", "").strip()
     if not token:
         raise SystemExit("BOT_TOKEN is not set. Put it in .env or the environment.")
-    cookies = os.getenv("COOKIES_FILE", "").strip()
-    if cookies and not Path(cookies).is_file():
-        raise SystemExit(f"COOKIES_FILE points to {cookies}, which is not a file.")
+    cookies, threads_cookies = cookie_file("COOKIES_FILE"), cookie_file("THREADS_COOKIES_FILE")
     # Render sets RENDER_EXTERNAL_URL itself, so there the webhook needs no extra setting
     webhook = os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or ""
     return Config(
@@ -69,7 +76,7 @@ def load_config() -> Config:
         allowed_users=user_ids(os.getenv("ALLOWED_USERS", "")),
         # zero would leave the download semaphore with no slots and hang every request
         max_parallel_jobs=max(1, number("MAX_PARALLEL_JOBS", 3)),
-        cookies=Path(cookies) if cookies else None,
+        cookies=cookies,
         proxy=os.getenv("PROXY", "").strip() or None,
         # an account signed in from one country and used from another looks stolen, so Instagram
         # can stay direct while TikTok goes through the proxy
@@ -81,4 +88,5 @@ def load_config() -> Config:
         webhook_url=webhook.strip().rstrip("/") or None,
         take_over_webhook=os.getenv("TAKE_OVER_WEBHOOK", "").strip().lower() in ("1", "true", "yes"),
         admin_chat_id=number("ADMIN_CHAT_ID"),
+        threads_cookies=threads_cookies,
     )

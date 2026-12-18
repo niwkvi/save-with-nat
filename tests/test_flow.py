@@ -177,7 +177,7 @@ THREAD = "https://www.threads.com/@nat.k/post/DhPost_1"
 
 
 def thread_post(kinds: list[str], text: str = "Words & more"):
-    async def fetch_post(link, directory: Path, max_bytes, proxy=None) -> threads.Post:
+    async def fetch_post(link, directory: Path, max_bytes, proxy=None, cookies=None) -> threads.Post:
         media = []
         for n, kind in enumerate(kinds):
             path = directory / f"{n}.{'mp4' if kind == 'video' else 'jpg'}"

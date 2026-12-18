@@ -17,7 +17,7 @@ async def collect(link: Link, directory: Path, config: Config) -> tuple[Link, fe
     link = await fetch.resolve(link, config.proxy_to(link.platform))
     limit, cookies, proxy = config.upload_limit, config.cookies, config.proxy_to(link.platform)
     if link.platform == "threads":
-        return link, await threads.fetch_post(link, directory, limit, proxy)
+        return link, await threads.fetch_post(link, directory, limit, proxy, config.threads_cookies)
     if link.platform == "tiktok" and "/photo/" in link.url:
         return link, await gallery.fetch_gallery(link.url, directory, limit, None, proxy)
     try:

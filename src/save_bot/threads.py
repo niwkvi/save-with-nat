@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import html
 from html.parser import HTMLParser
+from http.cookiejar import LoadError, MozillaCookieJar
 from pathlib import Path
 
 import aiohttp
@@ -76,20 +77,23 @@ def parse_embed(page: str, author: str) -> Post:
     return Post(author, text, media[:MAX_ITEMS])
 
 
-async def fetch_post(link: Link, directory: Path, max_bytes: int, proxy: str | None = None) -> Post:
-    """The post with its media downloaded into an empty directory, which the caller removes afterwards."""
+async def fetch_post(
+    link: Link, directory: Path, max_bytes: int, proxy: str | None = None, cookies: Path | None = None
+) -> Post:
+    """The post with its media downloaded into an empty directory, which the caller removes afterwards.
+
+    Without signing in first. Some posts Threads shows only to a signed-in visitor: with cookies, those
+    are asked for again as the account behind them."""
     author = link.url.split("/@", 1)[1].split("/", 1)[0]
     async with aiohttp.ClientSession(timeout=TIMEOUT) as session:
         try:
-            async with session.get(link.url + "/embed", proxy=http_only(proxy)) as response:
-                if response.status != 200:
-                    raise FetchError(f"{link.url}: embed page answered {response.status}")
-                page = await read_page(response, 5_000_000)
-        except (aiohttp.ClientError, TimeoutError) as exc:
-            raise FetchError(f"Could not open {link.url}: {exc}") from None
-        post = parse_embed(page, author)
-        if not post.text and not post.media:
-            raise FetchError(f"{link.url}: nothing in the embed page")
+            post = await read_embed(session, link, author, proxy)
+        except FetchError:
+            if not cookies:
+                raise
+            post = await read_embed(
+                session, link, author, proxy, await asyncio.to_thread(cookie_header, cookies)
+            )
         results = await asyncio.gather(
             *(
                 download(session, item, directory / f"{n}", max_bytes, proxy)
@@ -103,6 +107,35 @@ async def fetch_post(link: Link, directory: Path, max_bytes: int, proxy: str | N
         if item.kind == "video":
             item.width, item.height, item.duration = await probe(item.path)
     return post
+
+
+async def read_embed(
+    session: aiohttp.ClientSession, link: Link, author: str, proxy: str | None, cookie: str | None = None
+) -> Post:
+    # the cookies go with this one request only, never to the servers the photos and videos come from
+    headers = {"Cookie": cookie} if cookie else None
+    try:
+        async with session.get(link.url + "/embed", proxy=http_only(proxy), headers=headers) as response:
+            if response.status != 200:
+                raise FetchError(f"{link.url}: embed page answered {response.status}")
+            page = await read_page(response, 5_000_000)
+    except (aiohttp.ClientError, TimeoutError) as exc:
+        raise FetchError(f"Could not open {link.url}: {exc}") from None
+    post = parse_embed(page, author)
+    if not post.text and not post.media:
+        signed_in = " signed in" if cookie else ""
+        raise FetchError(f"{link.url}: nothing in the embed page{signed_in}")
+    return post
+
+
+def cookie_header(path: Path) -> str:
+    """The threads.com cookies of a cookies.txt export, as one Cookie header."""
+    jar = MozillaCookieJar(path)
+    try:
+        jar.load(ignore_discard=True, ignore_expires=True)
+    except (OSError, LoadError) as exc:
+        raise FetchError(f"Could not read {path}: {exc}") from None
+    return "; ".join(f"{c.name}={c.value}" for c in jar if c.domain.lstrip(".").endswith("threads.com"))
 
 
 async def download(

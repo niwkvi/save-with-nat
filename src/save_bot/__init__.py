@@ -25,11 +25,11 @@ COMMANDS = [
     BotCommand(command="start", description="Start"),
     BotCommand(command="help", description="How it works"),
 ]
-# shown in an empty chat with the bot, under the picture set in @BotFather
-DESCRIPTION = "Watch reels, TikToks, Threads and Shorts. No account, no VPN"
 SHORT_DESCRIPTION = (
     "Send a link from Instagram, TikTok, Threads or YouTube Shorts and see the post right here"
 )
+# shown in an empty chat with the bot: the same line as the bio
+DESCRIPTION = SHORT_DESCRIPTION
 
 
 async def setup_profile(bot: Bot) -> None:

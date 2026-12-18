@@ -1,6 +1,6 @@
 # Save with Nat
 
-A Telegram bot that shows reels, TikToks, Threads posts and YouTube Shorts right in the chat. No account, no VPN, no ads.
+A Telegram bot: send a link from Instagram, TikTok, Threads or YouTube Shorts and see the post right in the chat. No account, no VPN, no ads.
 
 Built with aiogram, yt-dlp, gallery-dl and ffmpeg.
 

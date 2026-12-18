@@ -1,4 +1,4 @@
-"""Save with Nat: a Telegram bot that turns Instagram, TikTok, Threads and Shorts links into their media."""
+"""Save with Nat: a Telegram bot that saves reels, TikToks, Threads posts and YouTube Shorts."""
 
 from __future__ import annotations
 

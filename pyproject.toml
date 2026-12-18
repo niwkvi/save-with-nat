@@ -1,7 +1,7 @@
 [project]
 name = "save-bot"
 version = "0.1.0"
-description = "Save with Nat: a Telegram bot that turns Instagram, TikTok, Threads and YouTube Shorts links into the videos, photos and text they point to"
+description = "Save with Nat: a Telegram bot that saves reels, TikToks, Threads posts and YouTube Shorts"
 readme = "README.md"
 authors = [
     { name = "niwkvi" }

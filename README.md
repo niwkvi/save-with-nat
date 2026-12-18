@@ -1,6 +1,6 @@
 # Save with Nat
 
-A Telegram bot that turns Instagram, TikTok, Threads and YouTube Shorts links into the videos, photos and text they point to. No ads, nothing in between.
+A Telegram bot that saves reels, TikToks, Threads posts and YouTube Shorts. No ads, nothing in between.
 
 Built with aiogram, yt-dlp, gallery-dl and ffmpeg.
 

@@ -1,4 +1,4 @@
-"""Save with Nat: a Telegram bot that saves reels, TikToks, Threads posts and YouTube Shorts."""
+"""Save with Nat: reels, TikToks, Threads posts and YouTube Shorts right in Telegram, without an account."""
 
 from __future__ import annotations
 
@@ -27,11 +27,11 @@ COMMANDS = [
 # shown in an empty chat with the bot, under the picture set in @BotFather
 DESCRIPTION = "\n\n".join(
     (
-        "Save reels, TikToks, Threads and Shorts without leaving Telegram",
-        "Some posts deserve to stay",
+        "Watch reels, TikToks, Threads and Shorts right in Telegram",
+        "No account, no VPN, no app to open",
     )
 )
-SHORT_DESCRIPTION = "Instagram, TikTok, Threads and Shorts, saved straight into Telegram"
+SHORT_DESCRIPTION = "Reels, TikToks, Threads and Shorts, right in the chat. No account, no VPN"
 
 
 async def setup_profile(bot: Bot) -> None:

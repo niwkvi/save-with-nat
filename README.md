@@ -1,6 +1,6 @@
 # Save with Nat
 
-A Telegram bot that saves reels, TikToks, Threads posts and YouTube Shorts. No ads, nothing in between.
+A Telegram bot that shows reels, TikToks, Threads posts and YouTube Shorts right in the chat. No account, no VPN, no ads.
 
 Built with aiogram, yt-dlp, gallery-dl and ffmpeg.
 

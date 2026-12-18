@@ -27,8 +27,7 @@ COMMANDS = [
 # shown in an empty chat with the bot, under the picture set in @BotFather
 DESCRIPTION = "\n\n".join(
     (
-        "Reels, TikToks, Threads and Shorts. Videos and photos in full quality, with the text "
-        "and without the ads",
+        "Save reels, TikToks, Threads and Shorts without leaving Telegram",
         "Before the feed scrolls it away",
     )
 )

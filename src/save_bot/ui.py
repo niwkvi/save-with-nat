@@ -20,8 +20,7 @@ if TYPE_CHECKING:
 
 WELCOME = (
     "♡ <b>Save with Nat</b>\n\n"
-    "Send a link from Instagram, TikTok, Threads or YouTube Shorts and see the post right here\n\n"
-    "No account, no VPN, no app to open"
+    "Send a link from Instagram, TikTok, Threads or YouTube Shorts and see the post right here"
 )
 HELP = (
     "<b>How it works</b>\n\n"

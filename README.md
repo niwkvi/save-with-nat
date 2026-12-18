@@ -6,17 +6,15 @@ Built with aiogram, yt-dlp, gallery-dl and ffmpeg.
 
 ## Features
 
-- Instagram reels, video posts, photos and carousels
-- TikTok videos and photo posts, the photos themselves rather than a slideshow video
-- Threads posts: the text, with every photo and video
+- Instagram reels, posts and carousels
+- TikTok videos and photo posts
+- Threads posts with their text, photos and videos
 - YouTube Shorts
-- Short and share links too: `vm.tiktok.com`, `tiktok.com/t/…`, `instagram.com/share/…`, `threads.com/share/…`, links with tracking or text around them
-- Videos in the best quality Telegram plays on every device: H.264 and AAC in an MP4, never re-encoded. Photos in full size
-- The post's text: right away for Threads, behind a Text button for the rest. And a button back to the original
+- Share links, short links and links inside Google redirects
+- Videos in H.264, so they play on every device, and photos in full size
+- The caption behind a Text button, the original behind Open
 
 ## Run locally
-
-Needs [uv](https://docs.astral.sh/uv/). ffmpeg comes with the `imageio-ffmpeg` wheel, or the system one is used if it is on PATH.
 
 ```sh
 cp .env.example .env    # put the token from @BotFather in BOT_TOKEN
@@ -30,13 +28,9 @@ docker build -t save-bot .
 docker run -d --restart=always --env-file .env save-bot
 ```
 
-The bot keeps nothing: each video lives in a temporary folder until it is sent. Telegram's cloud Bot API takes uploads up to 50 MB; point `BOT_API_URL` at a [local Bot API server](https://github.com/tdlib/telegram-bot-api) to send files up to 2000 MB. Set `ALLOWED_USERS` to keep the bot to yourself, and `ADMIN_CHAT_ID` to get unexpected errors in a chat.
+The bot keeps nothing on disk. With a public address in `WEBHOOK_URL` and a `PORT`, it takes updates by webhook and shows a status page on `/`. On Render both are set automatically. Otherwise it polls, and it won't start while the token has a webhook, so use a separate test bot for local runs. Cookies of a spare account in `COOKIES_FILE` (Instagram) and `THREADS_COOKIES_FILE` (Threads) open the posts shown only to signed-in visitors; the bot always tries without them first. Set `ADMIN_CHAT_ID` to your Telegram user id to get unexpected errors in a chat. A systemd unit is in `deploy/`.
 
-Instagram shows some posts only to a signed-in visitor and limits anonymous requests from server IPs. Without cookies the bot still saves public reels and videos, and from a photo post it gets only the first photo, as Instagram shows it on other sites. With cookies of a spare account (exported from a browser in the Netscape `cookies.txt` format) set in `COOKIES_FILE`, it gets whole carousels in full size and the posts Instagram hides from visitors. It always tries without them first. Threads works the same way: most posts come through without signing in, and cookies from threads.com in `THREADS_COOKIES_FILE` open the ones it shows only to signed-in visitors. Keep these files out of the repository.
-
-With `WEBHOOK_URL` and `PORT` set, the bot takes updates by webhook and shows a status page on `/`; otherwise it polls, and won't start while the token has a webhook. Use a separate test bot for local runs. A systemd unit is in `deploy/`.
-
-Keep yt-dlp current: Instagram and TikTok change often, and a new release is usually the fix.
+Instagram and TikTok change often, and a new yt-dlp release is usually the fix.
 
 ## Lint and tests
 

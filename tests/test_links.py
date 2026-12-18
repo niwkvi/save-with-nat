@@ -110,3 +110,19 @@ def test_platform_links_it_cannot_save_yet(text: str) -> None:
 
 def test_a_supported_link_wins_over_an_unsupported_one() -> None:
     assert find_link("https://www.instagram.com/stories/nat/1/ and " + REEL) == Link("instagram", REEL)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://www.google.com/url?sa=t&source=web&url=https://www.tiktok.com/%40nat.k/video/123%3Flang%3Den&ved=x",
+        "https://www.google.co.uk/url?q=https://www.tiktok.com/%40nat.k/video/123&sa=U",
+        "https://l.instagram.com/?u=https%3A%2F%2Fwww.tiktok.com%2F%40nat.k%2Fvideo%2F123&e=AT0",
+    ],
+)
+def test_links_inside_redirects(text: str) -> None:
+    assert find_link(text) == Link("tiktok", "https://www.tiktok.com/@nat.k/video/123")
+
+
+def test_a_redirect_to_another_site_is_no_link() -> None:
+    assert find_link("https://www.google.com/url?url=https://example.com/a") is None

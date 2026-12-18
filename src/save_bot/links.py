@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 Platform = Literal["instagram", "tiktok", "threads", "youtube"]
 
@@ -28,6 +28,17 @@ YOUTUBE_SHORT = re.compile(r"/shorts/([A-Za-z0-9_-]{11})/?")
 THREADS_POST = re.compile(r"/@([A-Za-z0-9._]+)/post/([A-Za-z0-9_-]+)(?:/media)?/?")
 # share links from the app, and old short links: both redirect to the post
 THREADS_SHARE = re.compile(r"/(share|t)/([A-Za-z0-9_-]+)/?")
+
+
+# links passed on from search results and other apps carry the real one in a parameter
+REDIRECTS = {
+    "l.instagram.com": "u",
+    "l.threads.com": "u",
+    "l.threads.net": "u",
+    "l.facebook.com": "u",
+    "lm.facebook.com": "u",
+}
+GOOGLE = re.compile(r"(?:www\.)?google\.[a-z]{2,3}(?:\.[a-z]{2})?")
 
 
 @dataclass(frozen=True)
@@ -86,6 +97,22 @@ def canonical(raw: str) -> Link | None:
     return None
 
 
+def unwrap(raw: str) -> str:
+    """The link inside a redirect from Google or another app, decoded, or the link itself."""
+    try:
+        parts = urlsplit(raw)
+    except ValueError:
+        return raw
+    host, query = parts.netloc.lower(), parse_qs(parts.query)
+    if host in REDIRECTS:
+        key = REDIRECTS[host]
+    elif GOOGLE.fullmatch(host) and parts.path == "/url":
+        key = "url" if "url" in query else "q"
+    else:
+        return raw
+    return query.get(key, [raw])[0]
+
+
 def find_link(text: str) -> Link | None:
     """The first supported link in a message. Shared links often come with words around them.
 
@@ -93,7 +120,7 @@ def find_link(text: str) -> Link | None:
     """
     unsupported = None
     for match in URL.finditer(text[:4096]):
-        raw = match.group().rstrip(".,!?)]}»")
+        raw = unwrap(match.group().rstrip(".,!?)]}»"))
         try:
             if link := canonical(raw):
                 return link

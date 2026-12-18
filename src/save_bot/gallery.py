@@ -31,6 +31,8 @@ def command(url: str, max_bytes: int, cookies: Path | None, proxy: str | None) -
         "--ignore-config",
         "--no-input",
         "--quiet",
+        "--retries",
+        "2",
         "--directory",
         ".",
         "--filename",
@@ -45,6 +47,10 @@ def command(url: str, max_bytes: int, cookies: Path | None, proxy: str | None) -
         "extractor.tiktok.audio=false",
         "--option",
         "extractor.tiktok.videos=false",
+        # Instagram's ready-made file: H.264 with its sound. Otherwise gallery-dl builds the sharpest one
+        # from separate streams, which is VP9 and doesn't play on every device
+        "--option",
+        "extractor.instagram.videos=merged",
     ]
     if cookies:
         args += ["--cookies", str(cookies)]

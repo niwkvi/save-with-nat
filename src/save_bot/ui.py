@@ -73,13 +73,31 @@ def fits(post: Post, limit: int) -> bool:
     return length(f"@{post.author}\n\n{post.text}") <= limit
 
 
-def post_text(post: Post, limit: int) -> str:
-    """The author in bold, then the post's text, shortened with … if it is over the limit."""
+def pages(post: Post, limit: int = TEXT_LIMIT) -> list[str]:
+    """The author in bold, then the post's text, in as many messages as it takes.
+
+    A long text is split where a paragraph, a line or a word ends, so nothing is lost."""
     head = f"@{post.author}" if post.author else ""
-    text = post.text
-    room = limit - length(head) - 2
-    if length(text) > room:
-        # cut by UTF-16 units; a half emoji at the cut is dropped
-        text = text.encode("utf-16-le")[: (room - 1) * 2].decode("utf-16-le", errors="ignore").rstrip() + "…"
-    parts = [f"<b>{escape(head)}</b>" if head else "", escape(text)]
-    return "\n\n".join(part for part in parts if part)
+    room = limit - length(head) - 2 if head else limit
+    chunks = split(post.text, room, limit)
+    if head:
+        chunks[0] = "\n\n".join(part for part in (f"<b>{escape(head)}</b>", escape(chunks[0])) if part)
+        return [chunks[0], *map(escape, chunks[1:])]
+    return [escape(chunk) for chunk in chunks if chunk]
+
+
+def split(text: str, first: int, rest: int) -> list[str]:
+    """Pieces of the text, the first up to first UTF-16 units, the others up to rest."""
+    pieces, room = [], first
+    while length(text) > room:
+        # the longest start that fits; a half emoji at the end is dropped
+        piece = text.encode("utf-16-le")[: room * 2].decode("utf-16-le", errors="ignore")
+        for mark in ("\n\n", "\n", " "):
+            at = piece.rfind(mark)
+            if at > len(piece) // 2:  # a break too early would leave a short message
+                piece = piece[:at]
+                break
+        pieces.append(piece.rstrip())
+        text = text[len(piece) :].lstrip()
+        room = rest
+    return [*pieces, text]

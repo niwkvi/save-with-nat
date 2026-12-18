@@ -189,7 +189,7 @@ async def send_post(
     name = f"{platform}.mp4"
     shown = post if with_text else Post(post.author, "")
     if len(post.media) == 1 and ui.fits(shown, ui.CAPTION_LIMIT):
-        caption = ui.post_text(shown, ui.CAPTION_LIMIT) or None
+        caption = ui.pages(shown, ui.CAPTION_LIMIT)[0] or None
         await send_single(message, post.media[0], name, reply, caption, buttons)
         return
     for start in range(0, len(post.media), 10):  # an album holds up to ten
@@ -199,9 +199,10 @@ async def send_post(
         else:
             await message.answer_media_group([as_input(item, name) for item in chunk], reply_parameters=reply)
     # an album can't carry buttons, so they come in a message after it
-    await message.answer(
-        ui.post_text(shown, ui.TEXT_LIMIT) or ui.MARK, reply_markup=buttons, reply_parameters=reply
-    )
+    texts = [page for page in ui.pages(shown) if page] or [ui.MARK]
+    for n, page in enumerate(texts, start=1):
+        # the buttons go under the last part of the text
+        await message.answer(page, reply_markup=buttons if n == len(texts) else None, reply_parameters=reply)
 
 
 async def on_text_button(query: CallbackQuery, callback_data: ui.TextCB, texts: Texts) -> None:
@@ -211,7 +212,8 @@ async def on_text_button(query: CallbackQuery, callback_data: ui.TextCB, texts: 
         await query.answer(ui.TEXT_GONE, show_alert=True)
         return
     await query.answer()
-    await query.message.reply(ui.post_text(post, ui.TEXT_LIMIT))
+    for page in ui.pages(post):
+        await query.message.reply(page)
     if not query.message.reply_markup:
         return
     rest = [

@@ -12,6 +12,7 @@ def test_command_keeps_photos_only_and_passes_cookies_and_proxy() -> None:
     args = gallery.command("https://www.tiktok.com/@nat.k/photo/1", 1000, Path("c.txt"), "socks5h://h:1")
     assert args[-2:] == ["--", "https://www.tiktok.com/@nat.k/photo/1"]
     assert "extractor.tiktok.audio=false" in args
+    assert "extractor.instagram.videos=merged" in args
     assert args[args.index("--cookies") + 1] == "c.txt"
     assert args[args.index("--proxy") + 1] == "socks5h://h:1"
     assert args[args.index("--filesize-max") + 1] == "1000"

@@ -62,10 +62,10 @@ def run(
     thread=None,
     cookies: Path | None = None,
     leads_to: str | None = None,
-) -> tuple[list[tuple], str | None]:
+) -> tuple[list[tuple], list[str]]:
     """Send the link, then press Text if a message has it.
 
-    Returns what the bot sent, in a readable shape, and the text the button gave."""
+    Returns what the bot sent, in a readable shape, and the messages the button gave."""
     unused = AsyncMock(side_effect=AssertionError("this tool should not be asked"))
 
     async def resolve(link, proxy=None):
@@ -101,7 +101,7 @@ def run(
                 return sent, after
 
     sent, after = asyncio.run(scenario())
-    shown = next((c.text for c in after if isinstance(c, SendMessage)), None)
+    shown = [c.text for c in after if isinstance(c, SendMessage)]
     return [shape(call) for call in sent], shown
 
 
@@ -149,17 +149,17 @@ AUTHOR = "<b>@nat.k</b>"
 def test_instagram_reel_with_a_caption() -> None:
     sent, shown = run("https://www.instagram.com/reel/R1/", ytdlp=video(CAPTION))
     assert sent == [("video", None, [TEXT, OPEN])]
-    assert shown == CAPTION_HTML
+    assert shown == [CAPTION_HTML]
 
 
 def test_instagram_reel_without_a_caption() -> None:
-    assert run("https://www.instagram.com/reel/R1/", ytdlp=video()) == ([("video", None, [OPEN])], None)
+    assert run("https://www.instagram.com/reel/R1/", ytdlp=video()) == ([("video", None, [OPEN])], [])
 
 
 def test_instagram_video_post() -> None:
     sent, shown = run("https://www.instagram.com/p/P1/", ytdlp=video(CAPTION))
     assert sent == [("video", None, [TEXT, OPEN])]
-    assert shown == CAPTION_HTML
+    assert shown == [CAPTION_HTML]
 
 
 def test_instagram_photo_with_cookies() -> None:
@@ -167,7 +167,7 @@ def test_instagram_photo_with_cookies() -> None:
         "https://www.instagram.com/p/P1/", ytdlp=fails(), gallery_dl=post("p", CAPTION), cookies=Path("c.txt")
     )
     assert sent == [("photo", AUTHOR, [TEXT, OPEN])]
-    assert shown == CAPTION_HTML
+    assert shown == [CAPTION_HTML]
 
 
 def test_instagram_carousel_of_photos() -> None:
@@ -178,7 +178,7 @@ def test_instagram_carousel_of_photos() -> None:
         cookies=Path("c.txt"),
     )
     assert sent == [("album", "ppp"), ("text", AUTHOR, [TEXT, OPEN])]
-    assert shown == CAPTION_HTML
+    assert shown == [CAPTION_HTML]
 
 
 def test_instagram_carousel_of_photos_and_videos() -> None:
@@ -205,7 +205,7 @@ def test_instagram_carousel_of_eleven_sends_the_last_one_alone() -> None:
 def test_instagram_photo_without_cookies_comes_from_the_embed_page() -> None:
     sent, shown = run("https://www.instagram.com/p/P1/", ytdlp=fails(), embed=post("p", CAPTION))
     assert sent == [("photo", AUTHOR, [TEXT, OPEN])]
-    assert shown == CAPTION_HTML
+    assert shown == [CAPTION_HTML]
 
 
 def test_instagram_photo_when_cookies_fail_too() -> None:
@@ -254,7 +254,7 @@ def test_instagram_video_over_the_limit() -> None:
 def test_tiktok_video_with_a_caption() -> None:
     sent, shown = run("https://www.tiktok.com/@nat.k/video/1", ytdlp=video("Bedrock! #fyp"))
     assert sent == [("video", None, [TEXT, OPEN])]
-    assert shown == "<b>@nat.k</b>\n\nBedrock! #fyp"
+    assert shown == ["<b>@nat.k</b>\n\nBedrock! #fyp"]
 
 
 def test_tiktok_video_without_a_caption() -> None:
@@ -264,7 +264,7 @@ def test_tiktok_video_without_a_caption() -> None:
 def test_tiktok_photo_post_with_one_photo() -> None:
     sent, shown = run("https://www.tiktok.com/@nat.k/photo/1", gallery_dl=post("p", "One frame"))
     assert sent == [("photo", AUTHOR, [TEXT, OPEN])]
-    assert shown == "<b>@nat.k</b>\n\nOne frame"
+    assert shown == ["<b>@nat.k</b>\n\nOne frame"]
 
 
 def test_tiktok_photo_post_with_many_photos() -> None:
@@ -289,7 +289,7 @@ def test_tiktok_photo_post_with_nothing_to_send() -> None:
 def test_threads_text_only() -> None:
     sent, shown = run("https://www.threads.com/@nat.k/post/T1", thread=post("", CAPTION))
     assert sent == [("text", CAPTION_HTML, [OPEN])]
-    assert shown is None
+    assert shown == []
 
 
 def test_threads_text_with_a_photo() -> None:
@@ -335,7 +335,7 @@ def test_threads_share_link() -> None:
 def test_youtube_short_with_a_title() -> None:
     sent, shown = run("https://www.youtube.com/shorts/Abc123_-xyZ", ytdlp=video("A title", author="nat.k"))
     assert sent == [("video", None, [TEXT, OPEN])]
-    assert shown == "<b>@nat.k</b>\n\nA title"
+    assert shown == ["<b>@nat.k</b>\n\nA title"]
 
 
 def test_youtube_short_without_text() -> None:
@@ -345,24 +345,45 @@ def test_youtube_short_without_text() -> None:
 # Texts, the same everywhere
 
 
-def test_a_text_over_a_message_is_cut_with_an_ellipsis() -> None:
+def plain(page: str) -> str:
+    return page.replace("<b>", "").replace("</b>", "")
+
+
+def test_a_text_over_a_message_comes_in_several() -> None:
+    paragraphs = [f"Paragraph {n}. " + "word " * 150 for n in range(12)]
+    text = "\n\n".join(p.strip() for p in paragraphs)
+    _, shown = run("https://www.instagram.com/reel/R1/", ytdlp=video(text))
+    assert len(shown) == 3
+    assert all(ui.length(plain(page)) <= ui.TEXT_LIMIT for page in shown)
+    assert shown[0].startswith("<b>@nat.k</b>\n\nParagraph 0.")
+    # split where a paragraph ends, and nothing is lost
+    assert all(page.split("\n\n")[-1].endswith("word") for page in shown)
+    assert "\n\n".join(shown) == f"<b>@nat.k</b>\n\n{text}"
+
+
+def test_a_long_text_without_breaks_is_split_between_words_or_anywhere() -> None:
     _, shown = run("https://www.instagram.com/reel/R1/", ytdlp=video("é" * 5000))
-    assert shown.endswith("…")
-    assert ui.length(shown.replace("<b>", "").replace("</b>", "")) <= ui.TEXT_LIMIT
+    assert len(shown) == 2
+    assert plain(shown[0]).replace("@nat.k\n\n", "") + shown[1] == "é" * 5000
 
 
-def test_emoji_are_not_split_when_a_text_is_cut() -> None:
+def test_emoji_are_not_split_between_messages() -> None:
     _, shown = run("https://www.instagram.com/reel/R1/", ytdlp=video("🌊" * 3000))
-    body = shown.split("\n\n", 1)[1]
-    assert set(body[:-1]) == {"🌊"} and body.endswith("…")
-    assert ui.length(shown.replace("<b>", "").replace("</b>", "")) <= ui.TEXT_LIMIT
+    assert all(ui.length(plain(page)) <= ui.TEXT_LIMIT for page in shown)
+    assert "".join(plain(page).replace("@nat.k\n\n", "") for page in shown) == "🌊" * 3000
+
+
+def test_a_long_threads_post_puts_the_button_under_the_last_part() -> None:
+    sent, _ = run("https://www.threads.com/@nat.k/post/T1", thread=post("pp", "word " * 1500))
+    assert [s[0] for s in sent] == ["album", "text", "text"]
+    assert sent[1][2] == [] and sent[2][2] == [OPEN]
 
 
 def test_markup_in_a_text_is_shown_as_typed() -> None:
     _, shown = run("https://www.tiktok.com/@nat.k/video/1", ytdlp=video('<b>not bold</b> & "quotes"'))
-    assert shown == "<b>@nat.k</b>\n\n&lt;b&gt;not bold&lt;/b&gt; &amp; &quot;quotes&quot;"
+    assert shown == ["<b>@nat.k</b>\n\n&lt;b&gt;not bold&lt;/b&gt; &amp; &quot;quotes&quot;"]
 
 
 def test_a_text_without_an_author() -> None:
     _, shown = run("https://www.instagram.com/reel/R1/", ytdlp=video("Just words", author=""))
-    assert shown == "Just words"
+    assert shown == ["Just words"]

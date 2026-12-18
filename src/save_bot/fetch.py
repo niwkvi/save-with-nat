@@ -39,6 +39,7 @@ class Video:
     duration: int | None
     text: str = ""  # the post's caption
     author: str = ""
+    items: int = 1  # more when the video is one of a carousel's
 
 
 class FetchError(Exception):
@@ -132,6 +133,7 @@ async def fetch_video(
         duration or as_int(info.get("duration")),
         text=caption(link.platform, info),
         author=username(link.platform, info),
+        items=as_int(info.get("n_entries") or info.get("playlist_count")) or 1,
     )
 
 

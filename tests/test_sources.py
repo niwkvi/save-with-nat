@@ -25,14 +25,18 @@ def config(cookies: Path | None = None, proxy: str | None = None, proxy_for: str
     )
 
 
-def collect(link: Link, tmp_path: Path, video=VIDEO, cookies: Path | None = None) -> tuple:
+def collect(
+    link: Link, tmp_path: Path, video=VIDEO, cookies: Path | None = None, gallery_fails: bool = False
+) -> tuple:
     """Run collect with every tool replaced, and return what came out and which tools were asked."""
     fetch_video = (
         AsyncMock(side_effect=video) if isinstance(video, Exception) else AsyncMock(return_value=video)
     )
     tools = {
         "video": fetch_video,
-        "gallery": AsyncMock(return_value=GALLERY),
+        "gallery": (
+            AsyncMock(side_effect=fetch.FetchError("x")) if gallery_fails else AsyncMock(return_value=GALLERY)
+        ),
         "embed": AsyncMock(return_value=EMBED),
         "threads": AsyncMock(return_value=THREAD),
     }
@@ -97,3 +101,23 @@ def test_the_proxy_is_used_only_for_the_platforms_named() -> None:
     cfg = config(proxy="socks5h://h:1", proxy_for="tiktok")
     assert cfg.proxy_to("tiktok") == "socks5h://h:1"
     assert cfg.proxy_to("instagram") is None
+
+
+CAROUSEL_VIDEO = fetch.Video(Path("video.mp4"), 720, 1280, 5, items=10)
+
+
+def test_a_carousel_with_videos_comes_whole_from_gallery_dl(tmp_path: Path) -> None:
+    assert collect(POST, tmp_path, CAROUSEL_VIDEO, cookies=Path("c.txt")) == (GALLERY, ["video", "gallery"])
+
+
+def test_a_carousel_without_cookies_gives_its_video(tmp_path: Path) -> None:
+    assert collect(POST, tmp_path, CAROUSEL_VIDEO) == (CAROUSEL_VIDEO, ["video"])
+
+
+def test_a_carousel_gallery_dl_cannot_read_gives_its_video(tmp_path: Path) -> None:
+    found = collect(POST, tmp_path, CAROUSEL_VIDEO, cookies=Path("c.txt"), gallery_fails=True)
+    assert found == (CAROUSEL_VIDEO, ["video", "gallery"])
+
+
+def test_a_tiktok_or_reel_is_never_taken_for_a_carousel(tmp_path: Path) -> None:
+    assert collect(REEL, tmp_path, fetch.Video(Path("v.mp4"), 1, 1, 1), cookies=Path("c.txt"))[1] == ["video"]

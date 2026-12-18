@@ -217,13 +217,13 @@ def test_one_photo_carries_the_text_as_its_caption() -> None:
     assert photo.reply_markup.inline_keyboard[0][0].url == THREAD
 
 
-def test_long_text_goes_in_its_own_message_and_eleven_items_in_two_albums() -> None:
+def test_long_text_goes_in_its_own_messages_and_eleven_items_in_two_albums() -> None:
     calls = deliver_thread(thread_post(["photo"] * 11, text="e" * 5000))
-    assert [type(c) for c in calls] == [SendMediaGroup, SendPhoto, SendMessage]
+    assert [type(c) for c in calls] == [SendMediaGroup, SendPhoto, SendMessage, SendMessage]
     assert len(calls[0].media) == 10
     assert calls[1].caption is None
-    assert calls[2].text.endswith("…")
-    assert ui.length(calls[2].text.replace("<b>", "").replace("</b>", "")) <= ui.TEXT_LIMIT
+    assert all(ui.length(c.text.replace("<b>", "").replace("</b>", "")) <= ui.TEXT_LIMIT for c in calls[2:])
+    assert calls[2].reply_markup is None and calls[3].reply_markup
 
 
 def test_a_text_only_thread() -> None:

@@ -31,7 +31,9 @@ DESCRIPTION = "\n\n".join(
         "No account, no VPN, no app to open",
     )
 )
-SHORT_DESCRIPTION = "Reels, TikToks, Threads and Shorts, right in the chat. No account, no VPN"
+SHORT_DESCRIPTION = (
+    "Send a link from Instagram, TikTok, Threads or YouTube Shorts and see the post right here"
+)
 
 
 async def setup_profile(bot: Bot) -> None:

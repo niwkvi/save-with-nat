@@ -28,7 +28,7 @@ COMMANDS = [
 DESCRIPTION = "\n\n".join(
     (
         "Save reels, TikToks, Threads and Shorts without leaving Telegram",
-        "Before the feed scrolls it away",
+        "Some posts deserve to stay",
     )
 )
 SHORT_DESCRIPTION = "Instagram, TikTok, Threads and Shorts, saved straight into Telegram"

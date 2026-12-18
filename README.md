@@ -2,6 +2,8 @@
 
 A Telegram bot that shows posts from Instagram, TikTok, Threads and YouTube Shorts right in the chat, without an account or a VPN.
 
+In Telegram: [@save_with_nat_bot](https://t.me/save_with_nat_bot)
+
 Built with aiogram, yt-dlp, gallery-dl and ffmpeg.
 
 ## Features

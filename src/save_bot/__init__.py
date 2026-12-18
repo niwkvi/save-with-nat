@@ -1,4 +1,4 @@
-"""Save with Nat: reels, TikToks, Threads posts and YouTube Shorts right in Telegram, without an account."""
+"""Save with Nat: a Telegram bot that shows posts from Instagram, TikTok, Threads and Shorts in the chat."""
 
 from __future__ import annotations
 

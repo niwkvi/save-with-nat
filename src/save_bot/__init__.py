@@ -26,12 +26,7 @@ COMMANDS = [
     BotCommand(command="help", description="How it works"),
 ]
 # shown in an empty chat with the bot, under the picture set in @BotFather
-DESCRIPTION = "\n\n".join(
-    (
-        "Watch reels, TikToks, Threads and Shorts right in Telegram",
-        "No account, no VPN, no app to open",
-    )
-)
+DESCRIPTION = "Watch reels, TikToks, Threads and Shorts. No account, no VPN"
 SHORT_DESCRIPTION = (
     "Send a link from Instagram, TikTok, Threads or YouTube Shorts and see the post right here"
 )

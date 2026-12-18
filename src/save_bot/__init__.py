@@ -89,7 +89,7 @@ def web_app(dp: Dispatcher, bot: Bot) -> web.Application:
     commit = os.getenv("RENDER_GIT_COMMIT", "")[:7]
 
     async def page(_: web.Request) -> web.Response:
-        return web.Response(text=f"Save with Nat ♡ running {commit}".rstrip())
+        return web.Response(text=f"Save with Nat running {commit}".rstrip())
 
     app = web.Application()
     app.router.add_get("/", page)

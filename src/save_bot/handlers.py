@@ -208,7 +208,7 @@ async def send_post(
         else:
             await message.answer_media_group([as_input(item, name) for item in chunk], reply_parameters=reply)
     # an album can't carry buttons, so they come in a message after it
-    texts = [page for page in ui.pages(shown) if page] or [ui.MARK]
+    texts = [page for page in ui.pages(shown) if page] or [ui.SOURCE[platform]]
     for n, page in enumerate(texts, start=1):
         # the buttons go under the last part of the text
         await message.answer(page, reply_markup=buttons if n == len(texts) else None, reply_parameters=reply)

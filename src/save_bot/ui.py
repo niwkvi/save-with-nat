@@ -3,7 +3,7 @@
 Copy rules: every message, heading, button and sentence starts with a
 capital letter, and names keep theirs (Telegram, Instagram, TikTok, I); no trailing period on short
 lines, paragraphs, captions and notifications (periods may still separate sentences inside a
-paragraph); no punctuation in buttons; every button starts with an emoji icon; ♡ is the bot's mark;
+paragraph); no punctuation in buttons; every button starts with an emoji icon; no italics;
 in prose, emoji only when functional; natural humour, never forced.
 """
 
@@ -19,18 +19,18 @@ if TYPE_CHECKING:
     from .post import Post
 
 WELCOME = (
-    "♡ <b>Save with Nat</b>\n\n"
+    "<b>Save with Nat</b>\n\n"
     "Send a link from Instagram, TikTok, Threads or YouTube Shorts and see the post right here"
 )
 HELP = (
     "<b>How it works</b>\n\n"
-    "Paste a link, or share it to me straight from the app. Videos come back in the best quality "
-    "Telegram plays everywhere, photos in full size, without ads. A caption waits behind "
-    "<i>Text</i>, the post itself behind <i>Open</i>\n\n"
-    "<b>What I save</b>\n"
+    "Send a link, or share a post to me straight from the app. Its videos, photos and text come back "
+    "right here, without an account or a VPN\n\n"
+    "Under each post, Text shows its caption and Open leads to the original\n\n"
+    "<b>What I take</b>\n"
     "Instagram reels, posts and carousels\n"
     "TikTok videos and photo posts\n"
-    "Threads posts, text and all\n"
+    "Threads posts\n"
     "YouTube Shorts\n\n"
     "Stories and profiles aren't for me"
 )
@@ -43,7 +43,13 @@ NOT_SENT = "Telegram didn't take this one. Try again in a moment"
 BUSY = "Still on your earlier links. Send this one once they're in"
 PRIVATE = "This bot is private, sorry"
 ERROR = "Something went wrong on my side. Try again in a moment"
-MARK = "♡"  # a message needs some text; under an album without a caption or author, just the mark
+# a message needs some text: under an album with no caption or author, where it came from
+SOURCE = {
+    "instagram": "From Instagram",
+    "tiktok": "From TikTok",
+    "threads": "From Threads",
+    "youtube": "From YouTube",
+}
 TEXT_GONE = "I no longer have this text. Send the link again"
 
 

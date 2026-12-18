@@ -221,7 +221,7 @@ def test_instagram_photo_when_cookies_fail_too() -> None:
 
 def test_instagram_post_without_author_or_caption() -> None:
     sent, _ = run("https://www.instagram.com/p/P1/", ytdlp=fails(), embed=post("pp", author=""))
-    assert sent == [("album", "pp"), ("text", ui.MARK, [OPEN])]
+    assert sent == [("album", "pp"), ("text", "From Instagram", [OPEN])]
 
 
 def test_instagram_private_or_removed() -> None:

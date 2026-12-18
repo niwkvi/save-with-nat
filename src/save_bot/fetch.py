@@ -130,7 +130,7 @@ async def fetch_video(
         width or as_int(info.get("width")),
         height or as_int(info.get("height")),
         duration or as_int(info.get("duration")),
-        text=str(info.get("description") or "").strip(),
+        text=caption(link.platform, info),
         author=username(link.platform, info),
     )
 
@@ -261,6 +261,18 @@ async def read_page(response: aiohttp.ClientResponse, limit: int) -> str:
 
 def http_only(proxy: str | None) -> str | None:
     return proxy if proxy and proxy.lower().startswith(("http://", "https://")) else None
+
+
+def caption(platform: str, info: dict) -> str:
+    """The post's text. Instagram and TikTok keep it in description, and their title is only a stand-in
+    like "Video by nat.k". A Short's title is its text, and its description adds to it, if anything."""
+    description = str(info.get("description") or "").strip()
+    if platform != "youtube":
+        return description
+    title = str(info.get("title") or "").strip()
+    if not description or description.startswith(title):
+        return description or title
+    return f"{title}\n\n{description}" if title else description
 
 
 def username(platform: str, info: dict) -> str:

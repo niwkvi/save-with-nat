@@ -243,3 +243,27 @@ def test_usernames_by_platform() -> None:
     assert fetch.username("tiktok", info) == "natk1"
     assert fetch.username("youtube", info) == "nat.k"
     assert fetch.username("instagram", {"channel": "nat.k", "uploader": "Nat K"}) == "nat.k"
+
+
+@pytest.mark.parametrize(
+    ("platform", "info", "text"),
+    [
+        # Instagram and TikTok: the caption is the description, the title only a stand-in
+        ("instagram", {"title": "Video by nat.k", "description": " A caption \n#tag "}, "A caption \n#tag"),
+        ("tiktok", {"title": "Bedrock! #fyp", "description": "Bedrock! #fyp"}, "Bedrock! #fyp"),
+        ("tiktok", {"title": "TikTok video #1"}, ""),
+        # a Short: the title is its text, the description adds to it
+        ("youtube", {"title": "A title", "description": ""}, "A title"),
+        ("youtube", {"title": "A title", "description": "More words"}, "A title\n\nMore words"),
+        ("youtube", {"title": "A title", "description": "A title and more"}, "A title and more"),
+        ("youtube", {"title": "", "description": "Only words"}, "Only words"),
+    ],
+)
+def test_captions_by_platform(platform: str, info: dict, text: str) -> None:
+    assert fetch.caption(platform, info) == text
+
+
+def test_a_video_carries_its_caption_and_author(tmp_path: Path) -> None:
+    info = {"vcodec": "avc1", "title": "A title", "description": "More", "uploader_id": "@nat.k"}
+    video = run(SHORT, tmp_path, fake_ytdlp(info, video=500))
+    assert (video.text, video.author) == ("A title\n\nMore", "nat.k")

@@ -231,3 +231,6 @@ pyrightconfig.json
 *.mp4
 cookies*.txt
 docs/
+
+# real links for tests/test_live.py
+live_links.txt

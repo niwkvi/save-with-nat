@@ -138,6 +138,7 @@ async def run() -> None:
         except TelegramUnauthorizedError:
             raise SystemExit("Telegram rejected BOT_TOKEN. Check the token from @BotFather.") from None
         logging.info("Running as @%s", me.username)
+        dp["bot_username"] = me.username or ""  # signs what the bot sends
         await setup_profile(bot)
         if config.port and config.webhook_url:
             # Telegram posts every update to the bot's address; on a host that sleeps when idle

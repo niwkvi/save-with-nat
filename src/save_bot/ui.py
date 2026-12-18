@@ -78,6 +78,15 @@ def fits(post: Post, limit: int) -> bool:
     return length(f"@{post.author}\n\n{post.text}") <= limit
 
 
+def signature(username: str) -> str:
+    """Under every photo and video, so whoever gets one forwarded can find the bot."""
+    return f"Saved by @{username}" if username else ""
+
+
+def signed(text: str, sign: str) -> str:
+    return "\n\n".join(part for part in (text, sign) if part)
+
+
 def pages(post: Post, limit: int = TEXT_LIMIT) -> list[str]:
     """The author in bold, then the post's text, in as many messages as it takes.
 

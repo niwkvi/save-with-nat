@@ -62,6 +62,7 @@ def run(
     thread=None,
     cookies: Path | None = None,
     leads_to: str | None = None,
+    username: str = "",
 ) -> tuple[list[tuple], list[str]]:
     """Send the link, then press Text if a message has it.
 
@@ -73,6 +74,8 @@ def run(
 
     async def scenario() -> tuple[list, list]:
         dp = build_dispatcher(config(cookies=cookies))
+        if username:
+            dp["bot_username"] = username
         async with Bot(TOKEN) as bot:
             with (
                 patch.object(Bot, "__call__", new_callable=AsyncMock) as telegram,
@@ -115,7 +118,8 @@ def shape(call) -> tuple:
     if isinstance(call, SendPhoto):
         return ("photo", call.caption, buttons())
     if isinstance(call, SendMediaGroup):
-        return ("album", "".join(m.type[0] for m in call.media))
+        captions = [m.caption for m in call.media if m.caption]
+        return ("album", "".join(m.type[0] for m in call.media), *captions)
     assert isinstance(call, SendMessage)
     return ("text", call.text, buttons())
 
@@ -387,3 +391,48 @@ def test_markup_in_a_text_is_shown_as_typed() -> None:
 def test_a_text_without_an_author() -> None:
     _, shown = run("https://www.instagram.com/reel/R1/", ytdlp=video("Just words", author=""))
     assert shown == ["Just words"]
+
+
+# The signature: under every photo and video, so a forwarded one leads back to the bot
+
+BOT = "save_with_nat_bot"
+SIGN = "Saved by @save_with_nat_bot"
+
+
+def test_a_video_is_signed() -> None:
+    sent, shown = run("https://www.instagram.com/reel/R1/", ytdlp=video(CAPTION), username=BOT)
+    assert sent == [("video", SIGN, [TEXT, OPEN])]
+    assert shown == [CAPTION_HTML]  # the caption itself stays clean
+
+
+def test_a_photo_is_signed_under_its_author() -> None:
+    sent, _ = run("https://www.tiktok.com/@nat.k/photo/1", gallery_dl=post("p", "One frame"), username=BOT)
+    assert sent == [("photo", f"{AUTHOR}\n\n{SIGN}", [TEXT, OPEN])]
+
+
+def test_an_album_is_signed_once_under_its_first_item() -> None:
+    sent, _ = run(
+        "https://www.instagram.com/p/P1/",
+        ytdlp=fails(),
+        gallery_dl=post("p" * 12),
+        cookies=Path("c.txt"),
+        username=BOT,
+    )
+    assert sent == [("album", "p" * 10, SIGN), ("album", "pp"), ("text", AUTHOR, [OPEN])]
+
+
+def test_a_threads_post_is_signed_under_its_text() -> None:
+    sent, _ = run("https://www.threads.com/@nat.k/post/T1", thread=post("p", CAPTION), username=BOT)
+    assert sent == [("photo", f"{CAPTION_HTML}\n\n{SIGN}", [OPEN])]
+
+
+def test_a_text_that_only_fits_without_the_signature_goes_below() -> None:
+    text = "w" * (ui.CAPTION_LIMIT - len("@nat.k") - 2 - 5)  # fits a caption, but not with the signature
+    sent, _ = run("https://www.threads.com/@nat.k/post/T1", thread=post("p", text), username=BOT)
+    assert sent[0] == ("photo", SIGN, [])
+    assert sent[1][0] == "text" and sent[1][2] == [OPEN]
+
+
+def test_a_text_only_post_is_not_signed() -> None:
+    sent, _ = run("https://www.threads.com/@nat.k/post/T1", thread=post("", "Hi"), username=BOT)
+    assert sent == [("text", "<b>@nat.k</b>\n\nHi", [OPEN])]

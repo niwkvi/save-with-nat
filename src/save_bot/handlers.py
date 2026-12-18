@@ -105,7 +105,9 @@ async def cmd_help(message: Message) -> None:
     await message.answer(ui.HELP)
 
 
-async def on_text(message: Message, bot: Bot, config: Config, jobs: Jobs, texts: Texts) -> None:
+async def on_text(
+    message: Message, bot: Bot, config: Config, jobs: Jobs, texts: Texts, bot_username: str = ""
+) -> None:
     try:
         link = find_link(message.text or message.caption or "")
     except Unsupported:
@@ -120,12 +122,14 @@ async def on_text(message: Message, bot: Bot, config: Config, jobs: Jobs, texts:
         return
     jobs.start(user_id)
     try:
-        await save(message, bot, link, config, jobs, texts)
+        await save(message, bot, link, config, jobs, texts, ui.signature(bot_username))
     finally:
         jobs.finish(user_id)
 
 
-async def save(message: Message, bot: Bot, link: Link, config: Config, jobs: Jobs, texts: Texts) -> None:
+async def save(
+    message: Message, bot: Bot, link: Link, config: Config, jobs: Jobs, texts: Texts, sign: str = ""
+) -> None:
     reply = replying(message)
     async with Status(bot, message.chat.id) as status:
         with TemporaryDirectory(prefix="save-bot-") as temp:
@@ -143,7 +147,7 @@ async def save(message: Message, bot: Bot, link: Link, config: Config, jobs: Job
                 return
             await status.switch(sending(found))
             try:
-                await deliver(message, link, found, texts, reply)
+                await deliver(message, link, found, texts, reply, sign)
             except TelegramAPIError as exc:
                 await status.stop()
                 logger.warning("Telegram refused what came from %s: %s", link.url, exc)
@@ -161,19 +165,26 @@ def failure(exc: fetch.FetchError) -> str:
 
 
 async def deliver(
-    message: Message, link: Link, found: fetch.Video | Post, texts: Texts, reply: ReplyParameters
+    message: Message,
+    link: Link,
+    found: fetch.Video | Post,
+    texts: Texts,
+    reply: ReplyParameters,
+    sign: str = "",
 ) -> None:
+    """sign goes under the photos and videos, so a forwarded one still says where it came from."""
     if link.platform == "threads" and isinstance(found, Post):
         # on Threads the text is the post itself, so it comes right away
-        await send_post(message, found, link.platform, ui.original_kb(link.url), reply)
+        await send_post(message, found, link.platform, ui.original_kb(link.url), reply, sign=sign)
         return
     # a caption under a reel or a photo is extra: it waits behind a button
     buttons = ui.original_kb(link.url, texts.add(found.author, found.text))
     if isinstance(found, Post):
-        await send_post(message, found, link.platform, buttons, reply, with_text=False)
+        await send_post(message, found, link.platform, buttons, reply, with_text=False, sign=sign)
         return
     await message.answer_video(
         FSInputFile(found.path, filename=f"{link.platform}.mp4"),
+        caption=sign or None,
         width=found.width,
         height=found.height,
         duration=found.duration,
@@ -190,6 +201,7 @@ async def send_post(
     buttons: InlineKeyboardMarkup,
     reply: ReplyParameters,
     with_text: bool = True,
+    sign: str = "",
 ) -> None:
     """Photos and videos first, as one message or albums, then the text with the buttons.
 
@@ -197,16 +209,20 @@ async def send_post(
     Without with_text, only the author is written and the text waits behind the Text button."""
     name = f"{platform}.mp4"
     shown = post if with_text else Post(post.author, "")
-    if len(post.media) == 1 and ui.fits(shown, ui.CAPTION_LIMIT):
-        caption = ui.pages(shown, ui.CAPTION_LIMIT)[0] or None
+    room = ui.CAPTION_LIMIT - (ui.length(sign) + 2 if sign else 0)
+    if len(post.media) == 1 and ui.fits(shown, room):
+        caption = ui.signed(ui.pages(shown, room)[0], sign) or None
         await send_single(message, post.media[0], name, reply, caption, buttons)
         return
+    caption = sign or None  # under the first photo or video only, so an album shows it once
     for start in range(0, len(post.media), 10):  # an album holds up to ten
         chunk = post.media[start : start + 10]
         if len(chunk) == 1:  # Telegram wants at least two in an album
-            await send_single(message, chunk[0], name, reply)
+            await send_single(message, chunk[0], name, reply, caption)
         else:
-            await message.answer_media_group([as_input(item, name) for item in chunk], reply_parameters=reply)
+            items = [as_input(item, name, caption if n == 0 else None) for n, item in enumerate(chunk)]
+            await message.answer_media_group(items, reply_parameters=reply)
+        caption = None
     # an album can't carry buttons, so they come in a message after it
     texts = [page for page in ui.pages(shown) if page] or [ui.SOURCE[platform]]
     for n, page in enumerate(texts, start=1):
@@ -233,16 +249,17 @@ async def on_text_button(query: CallbackQuery, callback_data: ui.TextCB, texts: 
         await query.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=rest))
 
 
-def as_input(item: Media, name: str) -> InputMediaPhoto | InputMediaVideo:
+def as_input(item: Media, name: str, caption: str | None = None) -> InputMediaPhoto | InputMediaVideo:
     if item.kind == "video":
         return InputMediaVideo(
             media=FSInputFile(item.path, filename=name),
+            caption=caption,
             width=item.width,
             height=item.height,
             duration=item.duration,
             supports_streaming=True,
         )
-    return InputMediaPhoto(media=FSInputFile(item.path))
+    return InputMediaPhoto(media=FSInputFile(item.path), caption=caption)
 
 
 async def send_single(

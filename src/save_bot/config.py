@@ -22,12 +22,16 @@ class Config:
     allowed_users: frozenset[int]  # empty: anyone can use the bot
     max_parallel_jobs: int
     cookies: Path | None  # a cookies.txt export, for posts Instagram shows only to a signed-in visitor
-    proxy: str | None  # for yt-dlp, where a platform is blocked or limits the server's IP
+    proxy: str | None  # where a platform is blocked or limits the server's IP
+    proxy_for: frozenset[str]  # the platforms that go through it
     bot_api_url: str | None  # a local Bot API server, which lifts the upload limit
     port: int | None  # set by hosts like Render: with webhook_url, the webhook listens on it
     webhook_url: str | None  # public address: with it the bot takes updates by webhook instead of polling
     take_over_webhook: bool  # let polling clear a webhook that is set, e.g. when moving off a host
     admin_chat_id: int | None  # where unexpected errors are reported, if set
+
+    def proxy_to(self, platform: str) -> str | None:
+        return self.proxy if platform in self.proxy_for else None
 
     @property
     def upload_limit(self) -> int:
@@ -39,6 +43,16 @@ def user_ids(raw: str) -> frozenset[int]:
         return frozenset(int(part) for part in raw.replace(",", " ").split())
     except ValueError:
         raise SystemExit("ALLOWED_USERS must be numeric Telegram user ids, separated by commas.") from None
+
+
+def number(name: str, default: int | None = None) -> int | None:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        raise SystemExit(f"{name} must be a whole number, not {raw!r}.") from None
 
 
 def load_config() -> Config:
@@ -54,12 +68,17 @@ def load_config() -> Config:
         bot_token=token,
         allowed_users=user_ids(os.getenv("ALLOWED_USERS", "")),
         # zero would leave the download semaphore with no slots and hang every request
-        max_parallel_jobs=max(1, int(os.getenv("MAX_PARALLEL_JOBS", "3"))),
+        max_parallel_jobs=max(1, number("MAX_PARALLEL_JOBS", 3)),
         cookies=Path(cookies) if cookies else None,
         proxy=os.getenv("PROXY", "").strip() or None,
+        # an account signed in from one country and used from another looks stolen, so Instagram
+        # can stay direct while TikTok goes through the proxy
+        proxy_for=frozenset(
+            os.getenv("PROXY_FOR", "instagram,tiktok,threads,youtube").replace(",", " ").lower().split()
+        ),
         bot_api_url=os.getenv("BOT_API_URL", "").strip().rstrip("/") or None,
-        port=int(os.environ["PORT"]) if os.getenv("PORT") else None,
+        port=number("PORT"),
         webhook_url=webhook.strip().rstrip("/") or None,
         take_over_webhook=os.getenv("TAKE_OVER_WEBHOOK", "").strip().lower() in ("1", "true", "yes"),
-        admin_chat_id=int(os.environ["ADMIN_CHAT_ID"]) if os.getenv("ADMIN_CHAT_ID", "").strip() else None,
+        admin_chat_id=number("ADMIN_CHAT_ID"),
     )

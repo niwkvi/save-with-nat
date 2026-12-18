@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections import Counter
+import time
+from collections import Counter, OrderedDict
 from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,11 +15,21 @@ from aiogram import Bot, F, Router
 from aiogram.enums import ChatAction
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command, CommandStart
-from aiogram.types import ErrorEvent, FSInputFile, Message, ReplyParameters
+from aiogram.types import (
+    CallbackQuery,
+    ErrorEvent,
+    FSInputFile,
+    InlineKeyboardMarkup,
+    InputMediaPhoto,
+    InputMediaVideo,
+    Message,
+    ReplyParameters,
+)
 
-from . import fetch, ui
+from . import fetch, sources, ui
 from .config import Config
 from .links import Link, Unsupported, find_link
+from .post import Media, Post
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +42,42 @@ class Jobs:
     def __init__(self, parallel: int) -> None:
         self.slots = asyncio.Semaphore(parallel)
         self.per_user: Counter[int] = Counter()
+        self.idle = asyncio.Event()  # set while nothing is in progress, so a restart can wait for it
+        self.idle.set()
+
+    def start(self, user_id: int) -> None:
+        self.per_user[user_id] += 1
+        self.idle.clear()
+
+    def finish(self, user_id: int) -> None:
+        self.per_user[user_id] -= 1
+        if not self.per_user[user_id]:
+            del self.per_user[user_id]
+        if not self.per_user:
+            self.idle.set()
+
+
+class Texts:
+    """Captions behind the Text buttons, the newest few thousand. A restart forgets them, and the button
+    then says so. Ids start from the clock, so a button from before a restart can't meet a new caption."""
+
+    LIMIT = 5000
+
+    def __init__(self) -> None:
+        self.items: OrderedDict[int, Post] = OrderedDict()
+        self.next_id = int(time.time() * 1000)
+
+    def add(self, author: str, text: str) -> int | None:
+        if not text:
+            return None
+        self.next_id += 1
+        self.items[self.next_id] = Post(author, text)
+        while len(self.items) > self.LIMIT:
+            self.items.popitem(last=False)
+        return self.next_id
+
+    def get(self, text_id: int) -> Post | None:
+        return self.items.get(text_id)
 
 
 def build_router() -> Router:
@@ -41,6 +88,7 @@ def build_router() -> Router:
     router.message.register(on_text, F.text | F.caption)
     # stickers, voice notes and the like: say what the bot can do instead of staying silent
     router.message.register(fallback)
+    router.callback_query.register(on_text_button, ui.TextCB.filter())
     return router
 
 
@@ -52,7 +100,7 @@ async def cmd_help(message: Message) -> None:
     await message.answer(ui.HELP)
 
 
-async def on_text(message: Message, bot: Bot, config: Config, jobs: Jobs) -> None:
+async def on_text(message: Message, bot: Bot, config: Config, jobs: Jobs, texts: Texts) -> None:
     try:
         link = find_link(message.text or message.caption or "")
     except Unsupported:
@@ -65,58 +113,203 @@ async def on_text(message: Message, bot: Bot, config: Config, jobs: Jobs) -> Non
     if jobs.per_user[user_id] >= PER_USER:
         await message.reply(ui.BUSY)
         return
-    jobs.per_user[user_id] += 1
+    jobs.start(user_id)
     try:
-        await save(message, bot, link, config, jobs)
+        await save(message, bot, link, config, jobs, texts)
     finally:
-        jobs.per_user[user_id] -= 1
-        if not jobs.per_user[user_id]:
-            del jobs.per_user[user_id]
+        jobs.finish(user_id)
 
 
-async def save(message: Message, bot: Bot, link: Link, config: Config, jobs: Jobs) -> None:
-    original = ui.original_kb(link.url)
+async def save(message: Message, bot: Bot, link: Link, config: Config, jobs: Jobs, texts: Texts) -> None:
     reply = ReplyParameters(message_id=message.message_id, allow_sending_without_reply=True)
-    typing = asyncio.create_task(keep_uploading(bot, message.chat.id))
-    try:
+    async with Status(bot, message.chat.id) as status:
         with TemporaryDirectory(prefix="save-bot-") as temp:
             try:
                 async with jobs.slots:
-                    video = await fetch.fetch_video(
-                        link, Path(temp), config.upload_limit, config.cookies, config.proxy
-                    )
-            except fetch.NoVideo:
-                await message.reply(ui.NO_VIDEO, reply_markup=original)
+                    link, found = await sources.collect(link, Path(temp), config)
+            except fetch.FetchError as exc:
+                # the status goes first, or it would say "sending video" over the apology
+                await status.stop()
+                if not isinstance(exc, (fetch.NoVideo, fetch.TooLarge)):
+                    logger.warning("Nothing to send for %s: %s", link.url, exc)
+                await message.reply(failure(exc), reply_markup=ui.original_kb(link.url))
                 return
-            except fetch.TooLarge:
-                await message.reply(ui.TOO_LARGE, reply_markup=original)
-                return
-            except fetch.FetchError:
-                await message.reply(ui.FAILED, reply_markup=original)
-                return
+            await status.switch(sending(found))
             try:
-                await message.answer_video(
-                    FSInputFile(video.path, filename=f"{link.platform}.mp4"),
-                    width=video.width,
-                    height=video.height,
-                    duration=video.duration,
-                    supports_streaming=True,
-                    reply_markup=original,
-                    reply_parameters=reply,
-                )
+                await deliver(message, link, found, texts, reply)
             except TelegramAPIError as exc:
-                logger.warning("Telegram refused the video for %s: %s", link.url, exc)
-                await message.reply(ui.NOT_SENT, reply_markup=original)
-    finally:
-        typing.cancel()
+                await status.stop()
+                logger.warning("Telegram refused what came from %s: %s", link.url, exc)
+                await message.reply(ui.NOT_SENT, reply_markup=ui.original_kb(link.url))
 
 
-async def keep_uploading(bot: Bot, chat_id: int) -> None:
-    """Telegram shows "sending video" for five seconds at a time, so it is renewed until the video is in."""
+def failure(exc: fetch.FetchError) -> str:
+    if isinstance(exc, fetch.NoVideo):
+        return ui.NO_VIDEO
+    if isinstance(exc, fetch.TooLarge):
+        return ui.TOO_LARGE
+    return ui.FAILED
+
+
+async def deliver(
+    message: Message, link: Link, found: fetch.Video | Post, texts: Texts, reply: ReplyParameters
+) -> None:
+    if link.platform == "threads" and isinstance(found, Post):
+        # on Threads the text is the post itself, so it comes right away
+        await send_post(message, found, link.platform, ui.original_kb(link.url), reply)
+        return
+    # a caption under a reel or a photo is extra: it waits behind a button
+    buttons = ui.original_kb(link.url, texts.add(found.author, found.text))
+    if isinstance(found, Post):
+        await send_post(message, found, link.platform, buttons, reply, with_text=False)
+        return
+    await message.answer_video(
+        FSInputFile(found.path, filename=f"{link.platform}.mp4"),
+        width=found.width,
+        height=found.height,
+        duration=found.duration,
+        supports_streaming=True,
+        reply_markup=buttons,
+        reply_parameters=reply,
+    )
+
+
+async def send_post(
+    message: Message,
+    post: Post,
+    platform: str,
+    buttons: InlineKeyboardMarkup,
+    reply: ReplyParameters,
+    with_text: bool = True,
+) -> None:
+    """Photos and videos first, as one message or albums, then the text with the buttons.
+
+    With one photo or video, the buttons go under it, with the text as its caption if it is short.
+    Without with_text, only the author is written and the text waits behind the Text button."""
+    name = f"{platform}.mp4"
+    shown = post if with_text else Post(post.author, "")
+    if len(post.media) == 1 and ui.fits(shown, ui.CAPTION_LIMIT):
+        caption = ui.post_text(shown, ui.CAPTION_LIMIT) or None
+        await send_single(message, post.media[0], name, reply, caption, buttons)
+        return
+    for start in range(0, len(post.media), 10):  # an album holds up to ten
+        chunk = post.media[start : start + 10]
+        if len(chunk) == 1:  # Telegram wants at least two in an album
+            await send_single(message, chunk[0], name, reply)
+        else:
+            await message.answer_media_group([as_input(item, name) for item in chunk], reply_parameters=reply)
+    # an album can't carry buttons, so they come in a message after it
+    await message.answer(
+        ui.post_text(shown, ui.TEXT_LIMIT) or ui.MARK, reply_markup=buttons, reply_parameters=reply
+    )
+
+
+async def on_text_button(query: CallbackQuery, callback_data: ui.TextCB, texts: Texts) -> None:
+    """The caption, as a reply to the message with the button; the button then goes away."""
+    post = texts.get(callback_data.id)
+    if not post or not isinstance(query.message, Message):
+        await query.answer(ui.TEXT_GONE, show_alert=True)
+        return
+    await query.answer()
+    await query.message.reply(ui.post_text(post, ui.TEXT_LIMIT))
+    if not query.message.reply_markup:
+        return
+    rest = [
+        [button for button in row if button.callback_data != query.data]
+        for row in query.message.reply_markup.inline_keyboard
+    ]
     with contextlib.suppress(TelegramAPIError):
+        await query.message.edit_reply_markup(reply_markup=InlineKeyboardMarkup(inline_keyboard=rest))
+
+
+def as_input(item: Media, name: str) -> InputMediaPhoto | InputMediaVideo:
+    if item.kind == "video":
+        return InputMediaVideo(
+            media=FSInputFile(item.path, filename=name),
+            width=item.width,
+            height=item.height,
+            duration=item.duration,
+            supports_streaming=True,
+        )
+    return InputMediaPhoto(media=FSInputFile(item.path))
+
+
+async def send_single(
+    message: Message,
+    item: Media,
+    name: str,
+    reply: ReplyParameters,
+    caption: str | None = None,
+    buttons: InlineKeyboardMarkup | None = None,
+) -> None:
+    if item.kind == "video":
+        await message.answer_video(
+            FSInputFile(item.path, filename=name),
+            caption=caption,
+            width=item.width,
+            height=item.height,
+            duration=item.duration,
+            supports_streaming=True,
+            reply_markup=buttons,
+            reply_parameters=reply,
+        )
+    else:
+        await message.answer_photo(
+            FSInputFile(item.path), caption=caption, reply_markup=buttons, reply_parameters=reply
+        )
+
+
+class Status:
+    """The line under the chat name while a link is in progress: "typing" while it downloads, then
+    "sending photo" or "sending video" for what is really on its way.
+
+    Telegram shows it for five seconds at a time, so it is renewed until the answer is in. It is
+    stopped before an apology, so a failed link never says "sending video"."""
+
+    def __init__(self, bot: Bot, chat_id: int) -> None:
+        self.bot = bot
+        self.chat_id = chat_id
+        self.action = ChatAction.TYPING
+        self.task: asyncio.Task | None = None
+
+    async def __aenter__(self) -> Status:
+        await self.show()
+        self.task = asyncio.create_task(self.keep())
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.stop()
+
+    async def keep(self) -> None:
         while True:
-            await bot.send_chat_action(chat_id, ChatAction.UPLOAD_VIDEO)
             await asyncio.sleep(4)
+            await self.show()
+
+    async def switch(self, action: ChatAction) -> None:
+        if action != self.action and self.task:
+            self.action = action
+            await self.show()
+
+    async def stop(self) -> None:
+        """Waits for the task to end, so no status can arrive after the message that follows."""
+        if self.task:
+            self.task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.task
+            self.task = None
+
+    async def show(self) -> None:
+        with contextlib.suppress(TelegramAPIError):
+            await self.bot.send_chat_action(self.chat_id, self.action)
+
+
+def sending(found: fetch.Video | Post) -> ChatAction:
+    """What is on its way, once it is downloaded."""
+    if isinstance(found, fetch.Video) or any(item.kind == "video" for item in found.media):
+        return ChatAction.UPLOAD_VIDEO
+    if found.media:
+        return ChatAction.UPLOAD_PHOTO
+    return ChatAction.TYPING
 
 
 async def fallback(message: Message) -> None:

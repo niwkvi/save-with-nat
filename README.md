@@ -1,17 +1,18 @@
 # Save with Nat
 
-A Telegram bot that turns Instagram and TikTok links into the videos themselves. No ads, nothing in between.
+A Telegram bot that turns Instagram, TikTok, Threads and YouTube Shorts links into the videos, photos and text they point to. No ads, nothing in between.
 
-Built with aiogram, yt-dlp and ffmpeg.
+Built with aiogram, yt-dlp, gallery-dl and ffmpeg.
 
 ## Features
 
-- Instagram reels and video posts, TikTok videos, sent back as playable videos
-- Short and share links too: `vm.tiktok.com`, `tiktok.com/t/…`, links with tracking or text around them
-- The best quality Telegram plays on every device: H.264 and AAC in an MP4, never re-encoded
-- A button back to the original post
-
-Photos, carousels, TikTok photo posts and Threads are next.
+- Instagram reels, video posts, photos and carousels
+- TikTok videos and photo posts, the photos themselves rather than a slideshow video
+- Threads posts: the text, with every photo and video
+- YouTube Shorts
+- Short and share links too: `vm.tiktok.com`, `tiktok.com/t/…`, `instagram.com/share/…`, `threads.com/share/…`, links with tracking or text around them
+- Videos in the best quality Telegram plays on every device: H.264 and AAC in an MP4, never re-encoded. Photos in full size
+- The post's text: right away for Threads, behind a Text button for the rest. And a button back to the original
 
 ## Run locally
 
@@ -31,9 +32,9 @@ docker run -d --restart=always --env-file .env save-bot
 
 The bot keeps nothing: each video lives in a temporary folder until it is sent. Telegram's cloud Bot API takes uploads up to 50 MB; point `BOT_API_URL` at a [local Bot API server](https://github.com/tdlib/telegram-bot-api) to send files up to 2000 MB. Set `ALLOWED_USERS` to keep the bot to yourself, and `ADMIN_CHAT_ID` to get unexpected errors in a chat.
 
-Instagram shows some posts only to a signed-in visitor and limits anonymous requests from server IPs. If reels stop coming through, export cookies from a browser signed in to a spare account (in the Netscape `cookies.txt` format) and set `COOKIES_FILE`. Keep that file out of the repository.
+Instagram shows some posts only to a signed-in visitor and limits anonymous requests from server IPs. Without cookies the bot still saves public reels and videos, and from a photo post it gets only the first photo, as Instagram shows it on other sites. With cookies of a spare account (exported from a browser in the Netscape `cookies.txt` format) set in `COOKIES_FILE`, it gets whole carousels in full size and the posts Instagram hides from visitors. It always tries without them first. Keep that file out of the repository.
 
-Webhook and polling work as in [Stick with Nat](https://github.com/niwkvi/stick-with-nat): with `WEBHOOK_URL` and `PORT` the bot takes updates by webhook and shows a status page on `/`; otherwise it polls, and won't start while the token has a webhook. Use a separate test bot for local runs. A systemd unit is in `deploy/`.
+With `WEBHOOK_URL` and `PORT` set, the bot takes updates by webhook and shows a status page on `/`; otherwise it polls, and won't start while the token has a webhook. Use a separate test bot for local runs. A systemd unit is in `deploy/`.
 
 Keep yt-dlp current: Instagram and TikTok change often, and a new release is usually the fix.
 

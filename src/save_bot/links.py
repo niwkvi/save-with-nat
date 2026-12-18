@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import urlsplit
 
-Platform = Literal["instagram", "tiktok"]
+Platform = Literal["instagram", "tiktok", "threads", "youtube"]
 
 INSTAGRAM_HOSTS = {"instagram.com", "www.instagram.com", "m.instagram.com"}
 TIKTOK_HOSTS = {"tiktok.com", "www.tiktok.com", "m.tiktok.com"}
 TIKTOK_SHORT_HOSTS = {"vm.tiktok.com", "vt.tiktok.com"}
+YOUTUBE_HOSTS = {"youtube.com", "www.youtube.com", "m.youtube.com"}
+THREADS_HOSTS = {"threads.com", "www.threads.com", "threads.net", "www.threads.net"}
 
 URL = re.compile(r"https?://[^\s<>\"']+", re.IGNORECASE)
 # links from the app's share sheet hide the post behind a token and redirect to it
@@ -19,8 +21,13 @@ INSTAGRAM_SHARE = re.compile(r"/share/(?:(reels?|p)/)?([A-Za-z0-9_-]+)/?")
 # a username may come first in links shared from a profile: instagram.com/name/reel/ID
 INSTAGRAM_POST = re.compile(r"(?:/[A-Za-z0-9._]+)?/(reels?|p|tv)/([A-Za-z0-9_-]+)/?")
 TIKTOK_VIDEO = re.compile(r"/@([A-Za-z0-9._-]+)/video/([0-9]+)/?|/v/([0-9]+)(?:\.html)?/?")
+TIKTOK_PHOTO = re.compile(r"/@([A-Za-z0-9._-]+)/photo/([0-9]+)/?")
 TIKTOK_SHARE = re.compile(r"/t/([A-Za-z0-9]+)/?")
 TIKTOK_SHORT = re.compile(r"/([A-Za-z0-9]+)/?")
+YOUTUBE_SHORT = re.compile(r"/shorts/([A-Za-z0-9_-]{11})/?")
+THREADS_POST = re.compile(r"/@([A-Za-z0-9._]+)/post/([A-Za-z0-9_-]+)(?:/media)?/?")
+# share links from the app, and old short links: both redirect to the post
+THREADS_SHARE = re.compile(r"/(share|t)/([A-Za-z0-9_-]+)/?")
 
 
 @dataclass(frozen=True)
@@ -31,11 +38,11 @@ class Link:
 
 
 class Unsupported(ValueError):
-    """An Instagram or TikTok link of a kind the bot can't save yet, such as a TikTok photo post."""
+    """A link to a supported site, of a kind the bot can't save yet, such as a TikTok photo post."""
 
 
 def canonical(raw: str) -> Link | None:
-    """The canonical link for one URL, or None when it isn't Instagram or TikTok at all."""
+    """The canonical link for one URL, or None when it isn't a supported site at all."""
     try:
         parts = urlsplit(raw)
     except ValueError:
@@ -56,8 +63,21 @@ def canonical(raw: str) -> Link | None:
         if match := TIKTOK_VIDEO.fullmatch(path):
             user = match[1] or ""  # old /v/ID.html links have none, and TikTok only needs the id
             return Link("tiktok", f"https://www.tiktok.com/@{user}/video/{match[2] or match[3]}")
+        if match := TIKTOK_PHOTO.fullmatch(path):
+            return Link("tiktok", f"https://www.tiktok.com/@{match[1]}/photo/{match[2]}")
         if match := TIKTOK_SHARE.fullmatch(path):
             return Link("tiktok", f"https://www.tiktok.com/t/{match[1]}/")
+        raise Unsupported(raw)
+    if host in YOUTUBE_HOSTS:
+        # only Shorts: a full YouTube video is rarely what fits into a chat
+        if match := YOUTUBE_SHORT.fullmatch(path):
+            return Link("youtube", f"https://www.youtube.com/shorts/{match[1]}")
+        raise Unsupported(raw)
+    if host in THREADS_HOSTS:
+        if match := THREADS_POST.fullmatch(path):
+            return Link("threads", f"https://www.threads.com/@{match[1]}/post/{match[2]}")
+        if match := THREADS_SHARE.fullmatch(path):
+            return Link("threads", f"https://www.threads.com/{match[1]}/{match[2]}", share=True)
         raise Unsupported(raw)
     if host in TIKTOK_SHORT_HOSTS:
         if match := TIKTOK_SHORT.fullmatch(path):
@@ -69,7 +89,7 @@ def canonical(raw: str) -> Link | None:
 def find_link(text: str) -> Link | None:
     """The first supported link in a message. Shared links often come with words around them.
 
-    Raises Unsupported when the message has Instagram or TikTok links, but none the bot can save.
+    Raises Unsupported when the message has links to these sites, but none the bot can save.
     """
     unsupported = None
     for match in URL.finditer(text[:4096]):

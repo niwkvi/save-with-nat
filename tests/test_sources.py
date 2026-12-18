@@ -1,0 +1,99 @@
+"""Which tool reads which link, and the fallbacks between them."""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from save_bot import fetch, gallery, instagram, sources, threads
+from save_bot.config import Config
+from save_bot.links import Link
+from save_bot.post import Post
+
+VIDEO = fetch.Video(Path("video.mp4"), 720, 1280, 5)
+GALLERY = Post("nat.k", "from gallery-dl")
+EMBED = Post("nat.k", "from the embed page")
+THREAD = Post("nat.k", "from threads")
+
+
+def config(cookies: Path | None = None, proxy: str | None = None, proxy_for: str = "") -> Config:
+    return Config(
+        "1:x", frozenset(), 1, cookies, proxy, frozenset(proxy_for.split()), None, None, None, False, None
+    )
+
+
+def collect(link: Link, tmp_path: Path, video=VIDEO, cookies: Path | None = None) -> tuple:
+    """Run collect with every tool replaced, and return what came out and which tools were asked."""
+    fetch_video = (
+        AsyncMock(side_effect=video) if isinstance(video, Exception) else AsyncMock(return_value=video)
+    )
+    tools = {
+        "video": fetch_video,
+        "gallery": AsyncMock(return_value=GALLERY),
+        "embed": AsyncMock(return_value=EMBED),
+        "threads": AsyncMock(return_value=THREAD),
+    }
+    with (
+        patch.object(fetch, "resolve", AsyncMock(side_effect=lambda link, proxy=None: link)),
+        patch.object(fetch, "fetch_video", tools["video"]),
+        patch.object(gallery, "fetch_gallery", tools["gallery"]),
+        patch.object(instagram, "fetch_embed", tools["embed"]),
+        patch.object(threads, "fetch_post", tools["threads"]),
+    ):
+        _, found = asyncio.run(sources.collect(link, tmp_path, config(cookies)))
+    return found, [name for name, tool in tools.items() if tool.await_count]
+
+
+REEL = Link("instagram", "https://www.instagram.com/reel/R1/")
+POST = Link("instagram", "https://www.instagram.com/p/P1/")
+TIKTOK = Link("tiktok", "https://vm.tiktok.com/ZM1/")
+
+
+def test_videos_go_to_ytdlp(tmp_path: Path) -> None:
+    assert collect(REEL, tmp_path) == (VIDEO, ["video"])
+    assert collect(TIKTOK, tmp_path) == (VIDEO, ["video"])
+
+
+def test_threads_and_tiktok_photo_posts_skip_ytdlp(tmp_path: Path) -> None:
+    assert collect(Link("threads", "https://www.threads.com/@nat.k/post/T1"), tmp_path) == (
+        THREAD,
+        ["threads"],
+    )
+    photo = Link("tiktok", "https://www.tiktok.com/@nat.k/photo/1")
+    assert collect(photo, tmp_path) == (GALLERY, ["gallery"])
+
+
+def test_a_short_tiktok_link_to_a_photo_post(tmp_path: Path) -> None:
+    assert collect(TIKTOK, tmp_path, video=fetch.NoVideo("x")) == (GALLERY, ["video", "gallery"])
+
+
+def test_instagram_photos_without_cookies_come_from_the_embed_page(tmp_path: Path) -> None:
+    assert collect(POST, tmp_path, video=fetch.FetchError("x")) == (EMBED, ["video", "embed"])
+
+
+def test_instagram_photos_with_cookies_come_from_gallery_dl(tmp_path: Path) -> None:
+    jar = tmp_path / "cookies.txt"
+    assert collect(POST, tmp_path, video=fetch.FetchError("x"), cookies=jar) == (
+        GALLERY,
+        ["video", "gallery"],
+    )
+
+
+def test_a_refused_reel_is_not_retried_elsewhere(tmp_path: Path) -> None:
+    # reels are videos: when yt-dlp, signed in or not, gets nothing, neither would the photo tools
+    with pytest.raises(fetch.FetchError):
+        collect(REEL, tmp_path, video=fetch.FetchError("x"))
+
+
+def test_too_large_is_final(tmp_path: Path) -> None:
+    with pytest.raises(fetch.TooLarge):
+        collect(POST, tmp_path, video=fetch.TooLarge("x"))
+
+
+def test_the_proxy_is_used_only_for_the_platforms_named() -> None:
+    cfg = config(proxy="socks5h://h:1", proxy_for="tiktok")
+    assert cfg.proxy_to("tiktok") == "socks5h://h:1"
+    assert cfg.proxy_to("instagram") is None

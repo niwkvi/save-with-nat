@@ -11,6 +11,7 @@ import re
 import shutil
 import signal
 import sys
+import tempfile
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -23,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 TIMEOUT = 120  # seconds for one download, merging included
 # yt-dlp has general extractors too; limiting it to these keeps a crafted link from reaching anywhere else
-EXTRACTORS = {"instagram": "instagram", "tiktok": "tiktok,vm.tiktok"}
+EXTRACTORS = {"instagram": "instagram", "tiktok": "tiktok,vm.tiktok", "youtube": "youtube"}
 H264 = "[vcodec~='^(avc|h264)']"
 # H.264 with AAC plays inline on every Telegram client, so it wins over a sharper HEVC or VP9.
 # Instagram serves video and sound separately in the best quality, TikTok serves them together
@@ -36,6 +37,8 @@ class Video:
     width: int | None
     height: int | None
     duration: int | None
+    text: str = ""  # the post's caption
+    author: str = ""
 
 
 class FetchError(Exception):
@@ -104,18 +107,43 @@ def command(link: Link, max_bytes: int, cookies: Path | None, proxy: str | None)
 async def fetch_video(
     link: Link, directory: Path, max_bytes: int, cookies: Path | None = None, proxy: str | None = None
 ) -> Video:
-    """Download into an empty directory, which the caller removes afterwards."""
+    """Download into an empty directory, which the caller removes afterwards.
+
+    Without signing in first: most posts come through that way, and the account behind the cookies is
+    used only for what Instagram hides from anonymous visitors, so it draws less attention."""
     link = await resolve(link, proxy)
-    if cookies:
+    try:
+        output, info = await run_ytdlp(link, directory, max_bytes, None, proxy)
+    except (NoVideo, TooLarge):
+        raise
+    except FetchError:
+        if not cookies:
+            raise
+        # a clean folder inside the first, so nothing from the anonymous try gets in the way
+        retry = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=directory))
         # yt-dlp writes the cookie jar back; a copy per download keeps parallel downloads apart
-        cookies = Path(shutil.copy(cookies, directory / "cookies.txt"))
+        jar = Path(shutil.copy(cookies, retry / "cookies.txt"))
+        output, info = await run_ytdlp(link, retry, max_bytes, jar, proxy)
+    width, height, duration = await probe(output)
+    return Video(
+        output,
+        width or as_int(info.get("width")),
+        height or as_int(info.get("height")),
+        duration or as_int(info.get("duration")),
+        text=str(info.get("description") or "").strip(),
+        author=username(link.platform, info),
+    )
+
+
+async def run_tool(args: list[str], directory: Path) -> tuple[int | None, bytes]:
+    """Run a downloader in its own process group, so a timeout or a cancel takes ffmpeg down with it."""
     process = await asyncio.create_subprocess_exec(
-        *command(link, max_bytes, cookies, proxy),
+        *args,
         cwd=directory,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,  # its own process group, so ffmpeg goes down with it
+        start_new_session=True,
     )
     try:
         _, stderr = await asyncio.wait_for(process.communicate(), TIMEOUT)
@@ -126,6 +154,13 @@ async def fetch_video(
         if isinstance(exc, asyncio.CancelledError):
             raise
         raise FetchError("Download timed out") from None
+    return process.returncode, stderr or b""
+
+
+async def run_ytdlp(
+    link: Link, directory: Path, max_bytes: int, cookies: Path | None, proxy: str | None
+) -> tuple[Path, dict]:
+    returncode, stderr = await run_tool(command(link, max_bytes, cookies, proxy), directory)
 
     info = read_info(directory / "video.info.json")
     output = directory / "video.mp4"
@@ -135,19 +170,17 @@ async def fetch_video(
         if expected_size(info) > max_bytes:
             raise TooLarge(link.url)
         error = (stderr or b"").decode(errors="replace").strip().splitlines()
+        signed_in = " (signed in)" if cookies else ""
         logger.warning(
-            "yt-dlp gave no video for %s: %s", link.url, error[-1][:300] if error else process.returncode
+            "yt-dlp gave no video for %s%s: %s",
+            link.url,
+            signed_in,
+            error[-1][:300] if error else returncode,
         )
         raise FetchError(link.url)
     if output.stat().st_size > max_bytes:
         raise TooLarge(link.url)
-    width, height, duration = await probe(output)
-    return Video(
-        output,
-        width or as_int(info.get("width")),
-        height or as_int(info.get("height")),
-        duration or as_int(info.get("duration")),
-    )
+    return output, info
 
 
 STREAM = re.compile(r"Stream #.*Video: .*?(\d{2,5})x(\d{2,5})")
@@ -182,11 +215,10 @@ async def probe(path: Path) -> tuple[int | None, int | None, int | None]:
     return width, height, duration
 
 
-BROWSER = (
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
-    "Version/18.0 Safari/605.1.15"
+POST_IN_PAGE = re.compile(
+    r"https://www\.instagram\.com/(?:reels?|p|tv)/[A-Za-z0-9_-]+/"
+    r"|https://www\.threads\.com/@[A-Za-z0-9._]+/post/[A-Za-z0-9_-]+"
 )
-POST_IN_PAGE = re.compile(r"https://www\.instagram\.com/(?:reels?|p|tv)/[A-Za-z0-9_-]+/")
 
 
 async def resolve(link: Link, proxy: str | None = None) -> Link:
@@ -194,13 +226,16 @@ async def resolve(link: Link, proxy: str | None = None) -> Link:
     if not link.share:
         return link
     timeout = aiohttp.ClientTimeout(total=15)
+    # Instagram and Threads answer a browser with a page built by scripts, and redirect a plain HTTP
+    # client straight to the post
     try:
         async with (
-            aiohttp.ClientSession(timeout=timeout, headers={"User-Agent": BROWSER}) as session,
-            session.get(link.url, proxy=proxy, max_redirects=5) as response,
+            aiohttp.ClientSession(timeout=timeout) as session,
+            # aiohttp speaks only HTTP proxies; with a SOCKS one, Instagram is opened directly
+            session.get(link.url, proxy=http_only(proxy), max_redirects=5) as response,
         ):
             final = str(response.url)
-            page = (await response.content.read(2_000_000)).decode(errors="replace")
+            page = await read_page(response, 2_000_000)
     except (aiohttp.ClientError, TimeoutError) as exc:
         raise FetchError(f"Could not open {link.url}: {exc}") from None
     # the redirect usually lands on the post; otherwise the page names it in its canonical link
@@ -212,6 +247,26 @@ async def resolve(link: Link, proxy: str | None = None) -> Link:
         if found and not found.share and found.platform == link.platform:
             return found
     raise FetchError(f"{link.url} led to no post")
+
+
+async def read_page(response: aiohttp.ClientResponse, limit: int) -> str:
+    """The body as text, up to limit bytes. content.read(n) stops at what has arrived so far."""
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(1 << 16):
+        body += chunk
+        if len(body) >= limit:
+            break
+    return body[:limit].decode(errors="replace")
+
+
+def http_only(proxy: str | None) -> str | None:
+    return proxy if proxy and proxy.lower().startswith(("http://", "https://")) else None
+
+
+def username(platform: str, info: dict) -> str:
+    """Instagram keeps the username in channel, TikTok in uploader, YouTube in uploader_id as @handle."""
+    key = {"instagram": "channel", "tiktok": "uploader", "youtube": "uploader_id"}.get(platform, "uploader")
+    return str(info.get(key) or "").removeprefix("@")
 
 
 def read_info(path: Path) -> dict:

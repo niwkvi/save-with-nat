@@ -1,8 +1,9 @@
-"""Save with Nat: a Telegram bot that turns Instagram and TikTok links into the videos themselves."""
+"""Save with Nat: a Telegram bot that turns Instagram, TikTok, Threads and Shorts links into their media."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 
@@ -12,7 +13,7 @@ from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.client.telegram import TelegramAPIServer
 from aiogram.enums import ChatType, ParseMode
 from aiogram.exceptions import TelegramAPIError, TelegramUnauthorizedError
-from aiogram.types import BotCommand, LinkPreviewOptions, Message
+from aiogram.types import BotCommand, CallbackQuery, LinkPreviewOptions, Message
 from aiogram.webhook.aiohttp_server import SimpleRequestHandler
 from aiohttp import web
 
@@ -26,11 +27,12 @@ COMMANDS = [
 # shown in an empty chat with the bot, under the picture set in @BotFather
 DESCRIPTION = "\n\n".join(
     (
-        "Send a link to an Instagram reel or a TikTok video, and get the video itself back",
-        "No ads, no watermarks added, nothing in between",
+        "Reels, TikToks, Threads and Shorts. Videos and photos in full quality, with the text "
+        "and without the ads",
+        "Before the feed scrolls it away",
     )
 )
-SHORT_DESCRIPTION = "Reels and TikToks, saved straight into Telegram"
+SHORT_DESCRIPTION = "Instagram, TikTok, Threads and Shorts, saved straight into Telegram"
 
 
 async def setup_profile(bot: Bot) -> None:
@@ -52,6 +54,10 @@ def gate(allowed: frozenset[int]) -> Router:
     async def private(message: Message) -> None:
         await message.answer(ui.PRIVATE)
 
+    @router.callback_query(~F.from_user.id.in_(allowed))
+    async def private_button(query: CallbackQuery) -> None:
+        await query.answer(ui.PRIVATE, show_alert=True)
+
     return router
 
 
@@ -60,6 +66,7 @@ def build_dispatcher(config: Config) -> Dispatcher:
     dp = Dispatcher()
     dp["config"] = config
     dp["jobs"] = handlers.Jobs(config.max_parallel_jobs)
+    dp["texts"] = handlers.Texts()
     dp["admin_chat_id"] = config.admin_chat_id
     # links posted in a group are not meant for the bot
     dp.message.filter(F.chat.type == ChatType.PRIVATE)
@@ -146,9 +153,24 @@ async def run() -> None:
                 await asyncio.Event().wait()  # serve until the process is stopped
             finally:
                 await runner.cleanup()
+                await finish_in_progress(dp)
             return
         await prepare_polling(bot, config.take_over_webhook)
-        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
+        # a stop signal ends polling, but links already in progress are still sent before the bot exits
+        await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types(), close_bot_session=False)
+        await finish_in_progress(dp)
+
+
+FINISH_TIMEOUT = 150  # seconds a stopping bot waits for links in progress
+
+
+async def finish_in_progress(dp: Dispatcher) -> None:
+    jobs: handlers.Jobs = dp["jobs"]
+    if jobs.idle.is_set():
+        return
+    logging.info("Finishing the links in progress before stopping")
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(jobs.idle.wait(), FINISH_TIMEOUT)
 
 
 def main() -> None:

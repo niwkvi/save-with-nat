@@ -43,7 +43,12 @@ def run(link: Link, tmp_path: Path, spawn, **kwargs) -> fetch.Video:
         return asyncio.run(fetch.fetch_video(link, tmp_path, LIMIT, **kwargs))
 
 
-@pytest.mark.parametrize(("link", "extractors"), [(REEL, "instagram"), (TIKTOK, "tiktok,vm.tiktok")])
+SHORT = Link("youtube", "https://www.youtube.com/shorts/Abc123_-xyZ")
+
+
+@pytest.mark.parametrize(
+    ("link", "extractors"), [(REEL, "instagram"), (TIKTOK, "tiktok,vm.tiktok"), (SHORT, "youtube")]
+)
 def test_returns_the_video_with_its_shape(tmp_path: Path, link: Link, extractors: str) -> None:
     spawn = fake_ytdlp({"vcodec": "avc1", "width": None}, video=500)
     video = run(link, tmp_path, spawn)
@@ -55,16 +60,45 @@ def test_returns_the_video_with_its_shape(tmp_path: Path, link: Link, extractors
     assert args[args.index("--max-filesize") + 1] == str(LIMIT)
 
 
-def test_passes_cookies_as_a_private_copy_and_the_proxy(tmp_path: Path) -> None:
+def signed_in_only(calls: list[tuple]):
+    """yt-dlp that finds the video only with cookies, as with posts Instagram hides from visitors."""
+
+    async def spawn(*args, cwd, **_):
+        calls.append(args)
+        directory = Path(cwd)
+        if "--cookies" in args:
+            (directory / "video.info.json").write_text(json.dumps({"vcodec": "avc1"}))
+            (directory / "video.mp4").write_bytes(b"\0" * 10)
+        process = AsyncMock()
+        process.communicate.return_value = (b"", b"ERROR: [Instagram] Example123: empty media response")
+        process.returncode = 0
+        return process
+
+    return spawn
+
+
+def test_tries_without_cookies_first_then_signs_in(tmp_path: Path) -> None:
     jar = tmp_path / "jar.txt"
     jar.write_text("# Netscape HTTP Cookie File\n")
     work = tmp_path / "work"
     work.mkdir()
-    spawn = fake_ytdlp({"vcodec": "avc1"}, video=10)
-    run(REEL, work, spawn, cookies=jar, proxy="socks5://localhost:1080")
-    args = spawn.args
-    assert args[args.index("--cookies") + 1] == str(work / "cookies.txt")
-    assert args[args.index("--proxy") + 1] == "socks5://localhost:1080"
+    calls: list[tuple] = []
+    video = run(REEL, work, signed_in_only(calls), cookies=jar, proxy="socks5h://localhost:1080")
+    anonymous, signed_in = calls
+    assert "--cookies" not in anonymous
+    # a private copy in a fresh folder: yt-dlp writes the jar back, and parallel downloads must not share it
+    copy = Path(signed_in[signed_in.index("--cookies") + 1])
+    assert copy.parent.parent == work and copy.name == "cookies.txt"
+    assert video.path.parent == copy.parent
+    for args in calls:
+        assert args[args.index("--proxy") + 1] == "socks5h://localhost:1080"
+
+
+def test_without_cookies_a_refusal_is_final(tmp_path: Path) -> None:
+    calls: list[tuple] = []
+    with pytest.raises(fetch.FetchError):
+        run(REEL, tmp_path, signed_in_only(calls))
+    assert len(calls) == 1
 
 
 def test_a_photo_post_is_not_a_video(tmp_path: Path) -> None:
@@ -129,7 +163,7 @@ def test_probe_reads_shape_and_duration(tmp_path: Path) -> None:
 def test_share_links_are_followed_to_the_post() -> None:
     share = Link("instagram", "https://www.instagram.com/share/reel/BAtoken/", share=True)
     response = AsyncMock(url="https://www.instagram.com/reel/Example123/?igsh=x")
-    response.content.read.return_value = b"<html></html>"
+    response.content = FakeContent(b"<html></html>")
     with patch("save_bot.fetch.aiohttp.ClientSession", FakeSession(response)):
         assert asyncio.run(fetch.resolve(share)) == REEL
 
@@ -137,7 +171,7 @@ def test_share_links_are_followed_to_the_post() -> None:
 def test_share_link_found_in_the_page() -> None:
     share = Link("instagram", "https://www.instagram.com/share/BAtoken/", share=True)
     response = AsyncMock(url=share.url)
-    response.content.read.return_value = (
+    response.content = FakeContent(
         b'<link rel="canonical" href="https://www.instagram.com/reel/Example123/">'
     )
     with patch("save_bot.fetch.aiohttp.ClientSession", FakeSession(response)):
@@ -170,3 +204,42 @@ class FakeSession:
                 return None
 
         return Request()
+
+
+def test_only_http_proxies_reach_aiohttp() -> None:
+    assert fetch.http_only("http://proxy:3128") == "http://proxy:3128"
+    assert fetch.http_only("socks5h://127.0.0.1:1080") is None
+    assert fetch.http_only(None) is None
+
+
+def test_share_links_of_threads_lead_to_the_post() -> None:
+    share = Link("threads", "https://www.threads.com/share/QtOken", share=True)
+    response = AsyncMock(url="https://www.threads.com/@nat.k/post/DhPost_1?xmt=tracking&slof=1")
+    response.content = FakeContent(b"")
+    with patch("save_bot.fetch.aiohttp.ClientSession", FakeSession(response)):
+        assert asyncio.run(fetch.resolve(share)) == Link(
+            "threads", "https://www.threads.com/@nat.k/post/DhPost_1"
+        )
+
+
+class FakeContent:
+    def __init__(self, body: bytes, chunk: int = 7) -> None:
+        self.body, self.chunk = body, chunk
+
+    async def iter_chunked(self, _size: int):
+        for start in range(0, len(self.body), self.chunk):
+            yield self.body[start : start + self.chunk]
+
+
+def test_read_page_reads_past_the_first_chunk() -> None:
+    # aiohttp's content.read(n) stops at what has arrived, which once cut the Threads page short
+    response = AsyncMock(content=FakeContent(b"x" * 100 + b"<end>"))
+    assert asyncio.run(fetch.read_page(response, 1000)).endswith("<end>")
+    assert asyncio.run(fetch.read_page(response, 10)) == "x" * 10
+
+
+def test_usernames_by_platform() -> None:
+    info = {"channel": "Nat K", "uploader": "natk1", "uploader_id": "@nat.k"}
+    assert fetch.username("tiktok", info) == "natk1"
+    assert fetch.username("youtube", info) == "nat.k"
+    assert fetch.username("instagram", {"channel": "nat.k", "uploader": "Nat K"}) == "nat.k"

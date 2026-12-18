@@ -36,6 +36,8 @@ frozenlist==1.8.0
     # via
     #   aiohttp
     #   aiosignal
+gallery-dl==1.32.22
+    # via save-bot
 idna==3.22
     # via
     #   requests
@@ -62,10 +64,15 @@ pydantic==2.14.4
     # via aiogram
 pydantic-core==2.50.5
     # via pydantic
+pysocks==1.7.1
+    # via requests
 python-dotenv==1.2.4
     # via save-bot
 requests==2.34.2
-    # via yt-dlp
+    # via
+    #   gallery-dl
+    #   save-bot
+    #   yt-dlp
 typing-extensions==4.16.0
     # via
     #   aiogram

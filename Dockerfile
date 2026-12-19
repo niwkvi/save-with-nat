@@ -1,8 +1,8 @@
 FROM python:3.12-slim
 
-# system ffmpeg merges Instagram's separate video and sound
+# system ffmpeg merges Instagram's separate video and sound; Node solves YouTube's script challenge
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg \
+ && apt-get install -y --no-install-recommends ffmpeg nodejs \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 1000 bot
 

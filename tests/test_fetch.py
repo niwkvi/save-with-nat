@@ -267,3 +267,9 @@ def test_a_video_carries_its_caption_and_author(tmp_path: Path) -> None:
     info = {"vcodec": "avc1", "title": "A title", "description": "More", "uploader_id": "@nat.k"}
     video = run(SHORT, tmp_path, fake_ytdlp(info, video=500))
     assert (video.text, video.author) == ("A title\n\nMore", "nat.k")
+
+
+def test_youtube_solves_its_script_challenge_in_node() -> None:
+    youtube = fetch.command(Link("youtube", "https://www.youtube.com/shorts/S1"), 1, None, None)
+    assert youtube[youtube.index("--js-runtimes") + 1] == "node"
+    assert "--js-runtimes" not in fetch.command(Link("tiktok", "https://vm.tiktok.com/Z/"), 1, None, None)

@@ -27,7 +27,7 @@ VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "met
 
 
 class EmbedParser(HTMLParser):
-    """Collects the post's text and the photos and videos inside its media containers.
+    """Collects the post's text, the photos and videos inside its media containers, and an attached link.
 
     The author's avatar sits outside them, so it is left out."""
 
@@ -36,6 +36,7 @@ class EmbedParser(HTMLParser):
         self.stack: list[tuple[str, str]] = []  # (tag, class) of open elements
         self.text: list[str] = []
         self.media: list[Media] = []
+        self.attached = ""
 
     def inside(self, word: str) -> bool:
         return any(word in cls for _, cls in self.stack)
@@ -44,6 +45,8 @@ class EmbedParser(HTMLParser):
         values = {key: value or "" for key, value in attrs}
         if tag == "br" and self.inside("BodyTextContainer"):
             self.text.append("\n")
+        if tag == "a" and not self.attached and self.inside("LinkAttachment"):
+            self.attached = values.get("href", "")
         if self.inside("Media"):
             if tag == "source" and values.get("src"):
                 self.media.append(Media("video", values["src"]))
@@ -74,7 +77,7 @@ def parse_embed(page: str, author: str) -> Post:
         if item.url not in seen:  # a video may list the same file twice
             seen.add(item.url)
             media.append(item)
-    return Post(author, text, media[:MAX_ITEMS])
+    return Post(author, text, media[:MAX_ITEMS], parser.attached)
 
 
 async def fetch_post(
@@ -122,7 +125,7 @@ async def read_embed(
     except (aiohttp.ClientError, TimeoutError) as exc:
         raise FetchError(f"Could not open {link.url}: {exc}") from None
     post = parse_embed(page, author)
-    if not post.text and not post.media:
+    if not post.text and not post.media and not post.attached:
         signed_in = " signed in" if cookie else ""
         raise FetchError(f"{link.url}: nothing in the embed page{signed_in}")
     return post

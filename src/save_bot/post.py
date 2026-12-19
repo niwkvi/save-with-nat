@@ -25,3 +25,4 @@ class Post:
     author: str
     text: str
     media: list[Media] = field(default_factory=list)
+    attached: str = ""  # a link Threads shows as a card under the text, such as an Instagram reel

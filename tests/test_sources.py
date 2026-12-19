@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import sys
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -162,3 +163,36 @@ def test_a_threads_share_link_turned_away_is_tried_again_signed_in(tmp_path: Pat
             return
         assert asyncio.run(sources.collect(SHARE, tmp_path, settings)) == (SHARED_POST, THREAD)
     assert resolve.await_args_list[1].args == (SHARE, None, "sessionid=1")
+
+
+ATTACHED_REEL = "https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.instagram.com%2Freel%2FR1%2F&h=x"
+
+
+def collect_thread(tmp_path: Path, text: str, attached: str, video=VIDEO) -> tuple:
+    """What a Threads post with an attached link and no media of its own turns into."""
+    with patch.object(sys.modules[__name__], "THREAD", Post("nat.k", text, [], attached)):
+        post, tools = collect(SHARED_POST, tmp_path, video)
+    return post.text, [(item.kind, item.path) for item in post.media], tools
+
+
+def test_a_reel_attached_to_a_thread_comes_with_its_text(tmp_path: Path) -> None:
+    assert collect_thread(tmp_path, "Look", ATTACHED_REEL) == (
+        "Look",
+        [("video", VIDEO.path)],
+        ["video", "threads"],
+    )
+
+
+@pytest.mark.parametrize(
+    "attached",
+    ["https://example.com/a", "https://www.instagram.com/nat.k/", "https://www.threads.com/@nat.k/post/T2"],
+)
+def test_other_attached_links_leave_the_text_alone(tmp_path: Path, attached: str) -> None:
+    assert collect_thread(tmp_path, "Look", attached) == ("Look", [], ["threads"])
+
+
+def test_an_attached_reel_that_fails_leaves_the_text(tmp_path: Path) -> None:
+    failed = fetch.TooLarge("x")
+    assert collect_thread(tmp_path, "Look", ATTACHED_REEL, failed)[:2] == ("Look", [])
+    with pytest.raises(fetch.FetchError):  # no text either: there is nothing to send
+        collect_thread(tmp_path, "", ATTACHED_REEL, failed)

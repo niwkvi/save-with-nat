@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import tempfile
 from pathlib import Path
 
 from . import fetch, gallery, instagram, threads
 from .config import Config
-from .links import Link
-from .post import Post
+from .links import Link, Unsupported, find_link
+from .post import Media, Post
+
+logger = logging.getLogger(__name__)
 
 
 async def collect(link: Link, directory: Path, config: Config) -> tuple[Link, fetch.Video | Post]:
@@ -24,7 +27,12 @@ async def collect(link: Link, directory: Path, config: Config) -> tuple[Link, fe
         link = await fetch.resolve(link, config.proxy_to(link.platform), cookie)
     limit, cookies, proxy = config.upload_limit, config.cookies, config.proxy_to(link.platform)
     if link.platform == "threads":
-        return link, await threads.fetch_post(link, directory, limit, proxy, config.threads_cookies)
+        post = await threads.fetch_post(link, directory, limit, proxy, config.threads_cookies)
+        if post.attached and not post.media:
+            post.media = await attached_media(post.attached, directory, config)
+            if not post.text and not post.media:
+                raise fetch.FetchError(f"{link.url}: only a link, and nothing to send from it")
+        return link, post
     if link.platform == "tiktok" and "/photo/" in link.url:
         return link, await gallery.fetch_gallery(link.url, directory, limit, None, proxy)
     try:
@@ -58,3 +66,24 @@ async def collect(link: Link, directory: Path, config: Config) -> tuple[Link, fe
         except fetch.FetchError:
             pass
     return link, await instagram.fetch_embed(link, directory, proxy)
+
+
+async def attached_media(url: str, directory: Path, config: Config) -> list[Media]:
+    """The videos and photos behind a reel or a TikTok attached to a Threads post.
+
+    Nothing for other sites, or when they can't be fetched: the post's own text still comes through."""
+    try:
+        link = find_link(url)
+        # a Threads post attached to another could lead on to a third
+        if not link or link.platform == "threads":
+            return []
+        work = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=directory))
+        _, found = await collect(link, work, config)
+    except Unsupported:
+        return []
+    except fetch.FetchError as exc:
+        logger.warning("Nothing to send for the attached %s: %s", link.url, exc)
+        return []
+    if isinstance(found, Post):
+        return found.media
+    return [Media("video", link.url, found.path, found.width, found.height, found.duration)]

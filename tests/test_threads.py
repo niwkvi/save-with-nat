@@ -40,6 +40,19 @@ def test_a_text_only_post() -> None:
     assert (post.text, post.media) == ("Just words", [])
 
 
+CARD = """<span class="BodyTextContainer">Look</span><div class="LinkAttachmentOuterContainer">
+<a href="https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.instagram.com%2Freel%2FR1%2F&amp;h=x">
+<img src="https://cdn.example/favicon.webp"></a></div>"""
+
+
+def test_a_link_attached_as_a_card() -> None:
+    post = threads.parse_embed(CARD, "nat.k")
+    assert (post.text, post.media) == ("Look", [])
+    assert (
+        post.attached == "https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.instagram.com%2Freel%2FR1%2F&h=x"
+    )
+
+
 class Response:
     def __init__(self, status: int, body: bytes) -> None:
         self.status = status

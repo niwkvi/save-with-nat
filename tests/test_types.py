@@ -333,19 +333,6 @@ def test_threads_share_link() -> None:
     assert sent == [("text", "<b>@nat.k</b>\n\nHi", [OPEN])]
 
 
-# YouTube Shorts
-
-
-def test_youtube_short_with_a_title() -> None:
-    sent, shown = run("https://www.youtube.com/shorts/Abc123_-xyZ", ytdlp=video("A title", author="nat.k"))
-    assert sent == [("video", None, [TEXT, OPEN])]
-    assert shown == ["<b>@nat.k</b>\n\nA title"]
-
-
-def test_youtube_short_without_text() -> None:
-    assert run("https://youtube.com/shorts/Abc123_-xyZ?si=x", ytdlp=video())[0] == [("video", None, [OPEN])]
-
-
 # Texts, the same everywhere
 
 

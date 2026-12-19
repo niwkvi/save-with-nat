@@ -18,10 +18,7 @@ from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 if TYPE_CHECKING:
     from .post import Post
 
-WELCOME = (
-    "<b>Save with Nat</b>\n\n"
-    "Send a link from Instagram, TikTok, Threads or YouTube Shorts and see the post right here"
-)
+WELCOME = "<b>Save with Nat</b>\n\nSend a link from Instagram, TikTok or Threads and see the post right here"
 HELP = (
     "<b>How it works</b>\n\n"
     "Send a link, or share a post to me straight from the app. Its videos, photos and text come back "
@@ -30,12 +27,11 @@ HELP = (
     "<b>What I take</b>\n"
     "Instagram reels, posts and carousels\n"
     "TikTok videos and photo posts\n"
-    "Threads posts\n"
-    "YouTube Shorts\n\n"
+    "Threads posts\n\n"
     "Stories and profiles aren't for me"
 )
-NO_LINK = "Send a link to a post on Instagram, TikTok or Threads, or to a YouTube Short"
-NOT_YET = "I can't save this kind of link. Send a post, a reel, a video or a Short"
+NO_LINK = "Send a link to a post on Instagram, TikTok or Threads"
+NOT_YET = "I can't save this kind of link. Send a post, a reel or a video"
 NO_VIDEO = "There's nothing I can send from this post"
 FAILED = "Couldn't get this one. It may be private, removed or not available in my region"
 TOO_LARGE = "This video is larger than Telegram lets me send"
@@ -48,7 +44,6 @@ SOURCE = {
     "instagram": "From Instagram",
     "tiktok": "From TikTok",
     "threads": "From Threads",
-    "youtube": "From YouTube",
 }
 TEXT_GONE = "I no longer have this text. Send the link again"
 

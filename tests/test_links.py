@@ -60,14 +60,6 @@ TIKTOK = "https://www.tiktok.com/@nat.k/video/7234567890123456789"
             "🖼 https://www.threads.com/share/QtOken",
             Link("threads", "https://www.threads.com/share/QtOken", share=True),
         ),
-        (
-            "https://youtube.com/shorts/Abc123_-xyZ?si=tracking",
-            Link("youtube", "https://www.youtube.com/shorts/Abc123_-xyZ"),
-        ),
-        (
-            "https://m.youtube.com/shorts/Abc123_-xyZ/",
-            Link("youtube", "https://www.youtube.com/shorts/Abc123_-xyZ"),
-        ),
         ("https://www.threads.net/t/CuOld", Link("threads", "https://www.threads.com/t/CuOld", share=True)),
     ],
 )
@@ -99,8 +91,6 @@ def test_ignores_other_sites(text: str) -> None:
         "https://www.instagram.com/nat/",
         "https://www.tiktok.com/@nat",
         "https://www.threads.com/@nat.k",
-        "https://www.youtube.com/watch?v=Abc123_-xyZ",
-        "https://www.youtube.com/@nat.k",
     ],
 )
 def test_platform_links_it_cannot_save_yet(text: str) -> None:

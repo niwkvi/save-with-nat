@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 TIMEOUT = 120  # seconds for one download, merging included
 # yt-dlp has general extractors too; limiting it to these keeps a crafted link from reaching anywhere else
-EXTRACTORS = {"instagram": "instagram", "tiktok": "tiktok,vm.tiktok", "youtube": "youtube"}
+EXTRACTORS = {"instagram": "instagram", "tiktok": "tiktok,vm.tiktok"}
 H264 = "[vcodec~='^(avc|h264)']"
 # H.264 with AAC plays inline on every Telegram client, so it wins over a sharper HEVC or VP9.
 # Instagram serves video and sound separately in the best quality, TikTok serves them together
@@ -99,10 +99,6 @@ def command(link: Link, max_bytes: int, cookies: Path | None, proxy: str | None)
     ]
     if cookies:
         args += ["--cookies", str(cookies)]
-    if link.platform == "youtube":
-        # signed in, YouTube hands out its formats behind a script challenge, solved in whichever of
-        # these is installed: QuickJS on a small server, Node 22 or newer on a computer
-        args += ["--js-runtimes", "quickjs", "--js-runtimes", "node"]
     if proxy:
         args += ["--proxy", proxy]
     return [*args, "--", link.url]
@@ -134,7 +130,7 @@ async def fetch_video(
         width or as_int(info.get("width")),
         height or as_int(info.get("height")),
         duration or as_int(info.get("duration")),
-        text=caption(link.platform, info),
+        text=caption(info),
         author=username(link.platform, info),
         items=as_int(info.get("n_entries") or info.get("playlist_count")) or 1,
     )
@@ -183,7 +179,7 @@ async def run_ytdlp(
 
 
 def reason(stderr: bytes, returncode: int | None) -> str:
-    """The error, after the warnings that often explain it, such as a challenge that went unsolved."""
+    """The error, after the warnings that often explain it, such as a login wall."""
     lines = (stderr or b"").decode(errors="replace").strip().splitlines()
     told = [line[:300] for line in lines if line.startswith(("WARNING:", "ERROR:"))]
     return " | ".join(told[-4:]) or (lines[-1][:300] if lines else str(returncode))
@@ -276,21 +272,15 @@ def http_only(proxy: str | None) -> str | None:
     return proxy if proxy and proxy.lower().startswith(("http://", "https://")) else None
 
 
-def caption(platform: str, info: dict) -> str:
-    """The post's text. Instagram and TikTok keep it in description, and their title is only a stand-in
-    like "Video by nat.k". A Short's title is its text, and its description adds to it, if anything."""
-    description = str(info.get("description") or "").strip()
-    if platform != "youtube":
-        return description
-    title = str(info.get("title") or "").strip()
-    if not description or description.startswith(title):
-        return description or title
-    return f"{title}\n\n{description}" if title else description
+def caption(info: dict) -> str:
+    """The post's text. Instagram and TikTok keep it in description: their title is only a stand-in
+    like "Video by nat.k"."""
+    return str(info.get("description") or "").strip()
 
 
 def username(platform: str, info: dict) -> str:
-    """Instagram keeps the username in channel, TikTok in uploader, YouTube in uploader_id as @handle."""
-    key = {"instagram": "channel", "tiktok": "uploader", "youtube": "uploader_id"}.get(platform, "uploader")
+    """Instagram keeps the username in channel, TikTok in uploader."""
+    key = "channel" if platform == "instagram" else "uploader"
     return str(info.get(key) or "").removeprefix("@")
 
 

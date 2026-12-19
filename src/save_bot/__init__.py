@@ -1,4 +1,4 @@
-"""Save with Nat: a Telegram bot that shows posts from Instagram, TikTok, Threads and Shorts in the chat."""
+"""Save with Nat: a Telegram bot that shows posts from Instagram, TikTok and Threads in the chat."""
 
 from __future__ import annotations
 
@@ -25,9 +25,7 @@ COMMANDS = [
     BotCommand(command="start", description="Start"),
     BotCommand(command="help", description="How it works"),
 ]
-SHORT_DESCRIPTION = (
-    "Send a link from Instagram, TikTok, Threads or YouTube Shorts and see the post right here"
-)
+SHORT_DESCRIPTION = "Send a link from Instagram, TikTok or Threads and see the post right here"
 # shown in an empty chat with the bot: the same line as the bio
 DESCRIPTION = SHORT_DESCRIPTION
 

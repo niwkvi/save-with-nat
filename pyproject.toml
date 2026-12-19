@@ -1,7 +1,7 @@
 [project]
 name = "save-bot"
 version = "0.1.0"
-description = "Save with Nat: a Telegram bot that shows posts from Instagram, TikTok, Threads and YouTube Shorts right in the chat"
+description = "Save with Nat: a Telegram bot that shows posts from Instagram, TikTok and Threads right in the chat"
 readme = "README.md"
 authors = [
     { name = "niwkvi" }

@@ -128,12 +128,11 @@ def test_a_tiktok_or_reel_is_never_taken_for_a_carousel(tmp_path: Path) -> None:
     ("link", "signed"),
     [
         (REEL, "instagram.txt"),
-        (Link("youtube", "https://www.youtube.com/shorts/S1"), "youtube.txt"),
         (TIKTOK, None),
     ],
 )
 def test_each_platform_signs_in_with_its_own_cookies(tmp_path: Path, link: Link, signed: str | None) -> None:
-    settings = dataclasses.replace(config(Path("instagram.txt")), youtube_cookies=Path("youtube.txt"))
+    settings = config(Path("instagram.txt"))
     fetch_video = AsyncMock(return_value=VIDEO)
     with (
         patch.object(fetch, "resolve", AsyncMock(side_effect=lambda link, proxy=None: link)),

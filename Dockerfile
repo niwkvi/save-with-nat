@@ -1,9 +1,8 @@
 FROM python:3.12-slim
 
-# system ffmpeg merges Instagram's separate video and sound. QuickJS solves YouTube's script challenge:
-# Deno and Node need more memory than the 512 MB of Render's free plan leaves them
+# system ffmpeg merges Instagram's separate video and sound
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ffmpeg quickjs \
+ && apt-get install -y --no-install-recommends ffmpeg \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --create-home --uid 1000 bot
 

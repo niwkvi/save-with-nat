@@ -43,12 +43,7 @@ def run(link: Link, tmp_path: Path, spawn, **kwargs) -> fetch.Video:
         return asyncio.run(fetch.fetch_video(link, tmp_path, LIMIT, **kwargs))
 
 
-SHORT = Link("youtube", "https://www.youtube.com/shorts/Abc123_-xyZ")
-
-
-@pytest.mark.parametrize(
-    ("link", "extractors"), [(REEL, "instagram"), (TIKTOK, "tiktok,vm.tiktok"), (SHORT, "youtube")]
-)
+@pytest.mark.parametrize(("link", "extractors"), [(REEL, "instagram"), (TIKTOK, "tiktok,vm.tiktok")])
 def test_returns_the_video_with_its_shape(tmp_path: Path, link: Link, extractors: str) -> None:
     spawn = fake_ytdlp({"vcodec": "avc1", "width": None}, video=500)
     video = run(link, tmp_path, spawn)
@@ -239,9 +234,8 @@ def test_read_page_reads_past_the_first_chunk() -> None:
 
 
 def test_usernames_by_platform() -> None:
-    info = {"channel": "Nat K", "uploader": "natk1", "uploader_id": "@nat.k"}
+    info = {"channel": "Nat K", "uploader": "natk1"}
     assert fetch.username("tiktok", info) == "natk1"
-    assert fetch.username("youtube", info) == "nat.k"
     assert fetch.username("instagram", {"channel": "nat.k", "uploader": "Nat K"}) == "nat.k"
 
 
@@ -252,34 +246,20 @@ def test_usernames_by_platform() -> None:
         ("instagram", {"title": "Video by nat.k", "description": " A caption \n#tag "}, "A caption \n#tag"),
         ("tiktok", {"title": "Bedrock! #fyp", "description": "Bedrock! #fyp"}, "Bedrock! #fyp"),
         ("tiktok", {"title": "TikTok video #1"}, ""),
-        # a Short: the title is its text, the description adds to it
-        ("youtube", {"title": "A title", "description": ""}, "A title"),
-        ("youtube", {"title": "A title", "description": "More words"}, "A title\n\nMore words"),
-        ("youtube", {"title": "A title", "description": "A title and more"}, "A title and more"),
-        ("youtube", {"title": "", "description": "Only words"}, "Only words"),
     ],
 )
-def test_captions_by_platform(platform: str, info: dict, text: str) -> None:
-    assert fetch.caption(platform, info) == text
+def test_the_caption_is_the_description(platform: str, info: dict, text: str) -> None:
+    assert fetch.caption(info) == text
 
 
 def test_a_video_carries_its_caption_and_author(tmp_path: Path) -> None:
-    info = {"vcodec": "avc1", "title": "A title", "description": "More", "uploader_id": "@nat.k"}
-    video = run(SHORT, tmp_path, fake_ytdlp(info, video=500))
-    assert (video.text, video.author) == ("A title\n\nMore", "nat.k")
-
-
-def test_youtube_solves_its_script_challenge_in_quickjs_or_node() -> None:
-    youtube = fetch.command(Link("youtube", "https://www.youtube.com/shorts/S1"), 1, None, None)
-    runtimes = [youtube[n + 1] for n, arg in enumerate(youtube) if arg == "--js-runtimes"]
-    assert runtimes == ["quickjs", "node"]
-    assert "--js-runtimes" not in fetch.command(Link("tiktok", "https://vm.tiktok.com/Z/"), 1, None, None)
+    info = {"vcodec": "avc1", "title": "TikTok video #1", "description": "Words", "uploader": "nat.k"}
+    video = run(TIKTOK, tmp_path, fake_ytdlp(info, video=500))
+    assert (video.text, video.author) == ("Words", "nat.k")
 
 
 def test_a_failure_is_logged_with_the_warnings_before_it() -> None:
-    stderr = b"WARNING: n challenge solving failed\nnoise\nERROR: Requested format is not available\n"
-    assert (
-        fetch.reason(stderr, 1)
-        == "WARNING: n challenge solving failed | ERROR: Requested format is not available"
-    )
+    stderr = b"WARNING: [Instagram] Login required\nnoise\nERROR: Requested format is not available\n"
+    told = "WARNING: [Instagram] Login required | ERROR: Requested format is not available"
+    assert fetch.reason(stderr, 1) == told
     assert fetch.reason(b"", 1) == "1"

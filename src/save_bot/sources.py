@@ -30,8 +30,8 @@ async def collect(link: Link, directory: Path, config: Config) -> tuple[Link, fe
     try:
         # yt-dlp gives the best video; a folder of its own keeps its files apart from a fallback's
         work = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=directory))
-        # each platform signs in with its own account; TikTok shows everything without one
-        signed = {"instagram": cookies, "youtube": config.youtube_cookies}.get(link.platform)
+        # TikTok shows everything without an account
+        signed = cookies if link.platform == "instagram" else None
         video = await fetch.fetch_video(link, work, limit, signed, proxy)
     except fetch.NoVideo:
         if link.platform != "tiktok":

@@ -273,3 +273,12 @@ def test_youtube_solves_its_script_challenge_in_node() -> None:
     youtube = fetch.command(Link("youtube", "https://www.youtube.com/shorts/S1"), 1, None, None)
     assert youtube[youtube.index("--js-runtimes") + 1] == "node"
     assert "--js-runtimes" not in fetch.command(Link("tiktok", "https://vm.tiktok.com/Z/"), 1, None, None)
+
+
+def test_a_failure_is_logged_with_the_warnings_before_it() -> None:
+    stderr = b"WARNING: n challenge solving failed\nnoise\nERROR: Requested format is not available\n"
+    assert (
+        fetch.reason(stderr, 1)
+        == "WARNING: n challenge solving failed | ERROR: Requested format is not available"
+    )
+    assert fetch.reason(b"", 1) == "1"

@@ -94,7 +94,6 @@ def command(link: Link, max_bytes: int, cookies: Path | None, proxy: str | None)
         "--no-write-playlist-metafiles",
         "--no-progress",
         "--quiet",
-        "--no-warnings",
         "--output",
         "video.%(ext)s",
     ]
@@ -174,18 +173,19 @@ async def run_ytdlp(
     if not output.is_file():
         if expected_size(info) > max_bytes:
             raise TooLarge(link.url)
-        error = (stderr or b"").decode(errors="replace").strip().splitlines()
         signed_in = " (signed in)" if cookies else ""
-        logger.warning(
-            "yt-dlp gave no video for %s%s: %s",
-            link.url,
-            signed_in,
-            error[-1][:300] if error else returncode,
-        )
+        logger.warning("yt-dlp gave no video for %s%s: %s", link.url, signed_in, reason(stderr, returncode))
         raise FetchError(link.url)
     if output.stat().st_size > max_bytes:
         raise TooLarge(link.url)
     return output, info
+
+
+def reason(stderr: bytes, returncode: int | None) -> str:
+    """The error, after the warnings that often explain it, such as a challenge that went unsolved."""
+    lines = (stderr or b"").decode(errors="replace").strip().splitlines()
+    told = [line[:300] for line in lines if line.startswith(("WARNING:", "ERROR:"))]
+    return " | ".join(told[-4:]) or (lines[-1][:300] if lines else str(returncode))
 
 
 STREAM = re.compile(r"Stream #.*Video: .*?(\d{2,5})x(\d{2,5})")

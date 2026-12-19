@@ -100,9 +100,9 @@ def command(link: Link, max_bytes: int, cookies: Path | None, proxy: str | None)
     if cookies:
         args += ["--cookies", str(cookies)]
     if link.platform == "youtube":
-        # signed in, YouTube hands out its formats behind a script challenge: yt-dlp solves it in Deno,
-        # its default, and with this also in Node 22 or newer
-        args += ["--js-runtimes", "node"]
+        # signed in, YouTube hands out its formats behind a script challenge, solved in whichever of
+        # these is installed: QuickJS on a small server, Node 22 or newer on a computer
+        args += ["--js-runtimes", "quickjs", "--js-runtimes", "node"]
     if proxy:
         args += ["--proxy", proxy]
     return [*args, "--", link.url]

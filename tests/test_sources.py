@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
@@ -121,3 +122,22 @@ def test_a_carousel_gallery_dl_cannot_read_gives_its_video(tmp_path: Path) -> No
 
 def test_a_tiktok_or_reel_is_never_taken_for_a_carousel(tmp_path: Path) -> None:
     assert collect(REEL, tmp_path, fetch.Video(Path("v.mp4"), 1, 1, 1), cookies=Path("c.txt"))[1] == ["video"]
+
+
+@pytest.mark.parametrize(
+    ("link", "signed"),
+    [
+        (REEL, "instagram.txt"),
+        (Link("youtube", "https://www.youtube.com/shorts/S1"), "youtube.txt"),
+        (TIKTOK, None),
+    ],
+)
+def test_each_platform_signs_in_with_its_own_cookies(tmp_path: Path, link: Link, signed: str | None) -> None:
+    settings = dataclasses.replace(config(Path("instagram.txt")), youtube_cookies=Path("youtube.txt"))
+    fetch_video = AsyncMock(return_value=VIDEO)
+    with (
+        patch.object(fetch, "resolve", AsyncMock(side_effect=lambda link, proxy=None: link)),
+        patch.object(fetch, "fetch_video", fetch_video),
+    ):
+        asyncio.run(sources.collect(link, tmp_path, settings))
+    assert fetch_video.await_args.args[3] == (Path(signed) if signed else None)

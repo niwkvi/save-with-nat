@@ -31,6 +31,8 @@ class Config:
     admin_chat_id: int | None  # where unexpected errors are reported, if set
     # a cookies.txt export from threads.com, for posts Threads shows only to a signed-in visitor
     threads_cookies: Path | None = None
+    # a cookies.txt export from youtube.com: YouTube asks servers to sign in before it shows a video
+    youtube_cookies: Path | None = None
 
     def proxy_to(self, platform: str) -> str | None:
         return self.proxy if platform in self.proxy_for else None
@@ -69,6 +71,7 @@ def load_config() -> Config:
     if not token:
         raise SystemExit("BOT_TOKEN is not set. Put it in .env or the environment.")
     cookies, threads_cookies = cookie_file("COOKIES_FILE"), cookie_file("THREADS_COOKIES_FILE")
+    youtube_cookies = cookie_file("YOUTUBE_COOKIES_FILE")
     # Render sets RENDER_EXTERNAL_URL itself, so there the webhook needs no extra setting
     webhook = os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or ""
     return Config(
@@ -89,4 +92,5 @@ def load_config() -> Config:
         take_over_webhook=os.getenv("TAKE_OVER_WEBHOOK", "").strip().lower() in ("1", "true", "yes"),
         admin_chat_id=number("ADMIN_CHAT_ID"),
         threads_cookies=threads_cookies,
+        youtube_cookies=youtube_cookies,
     )

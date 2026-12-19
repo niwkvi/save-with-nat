@@ -30,7 +30,7 @@ docker build -t save-bot .
 docker run -d --restart=always --env-file .env save-bot
 ```
 
-The bot keeps nothing on disk. With a public address in `WEBHOOK_URL` and a `PORT`, it takes updates by webhook and shows a status page on `/`. On Render both are set automatically. Otherwise it polls, and it won't start while the token has a webhook, so use a separate test bot for local runs. Cookies of a spare account in `COOKIES_FILE` (Instagram) and `THREADS_COOKIES_FILE` (Threads) open the posts shown only to signed-in visitors; the bot always tries without them first. Set `ADMIN_CHAT_ID` to your Telegram user id to get unexpected errors in a chat. A systemd unit is in `deploy/`.
+The bot keeps nothing on disk. With a public address in `WEBHOOK_URL` and a `PORT`, it takes updates by webhook and shows a status page on `/`. On Render both are set automatically. Otherwise it polls, and it won't start while the token has a webhook, so use a separate test bot for local runs. Cookies of a spare account in `COOKIES_FILE` (Instagram), `THREADS_COOKIES_FILE` (Threads) and `YOUTUBE_COOKIES_FILE` (YouTube, which asks servers like Render to sign in) open the posts shown only to signed-in visitors; the bot always tries without them first. Set `ADMIN_CHAT_ID` to your Telegram user id to get unexpected errors in a chat. A systemd unit is in `deploy/`.
 
 Instagram and TikTok change often, and a new yt-dlp release is usually the fix.
 

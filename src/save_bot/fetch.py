@@ -111,7 +111,7 @@ async def fetch_video(
     """Download into an empty directory, which the caller removes afterwards.
 
     Without signing in first: most posts come through that way, and the account behind the cookies is
-    used only for what Instagram hides from anonymous visitors, so it draws less attention."""
+    used only when the anonymous try fails, so it draws less attention."""
     link = await resolve(link, proxy)
     try:
         output, info = await run_ytdlp(link, directory, max_bytes, None, proxy)

@@ -22,6 +22,7 @@ KEYS = (
     "TAKE_OVER_WEBHOOK",
     "ADMIN_CHAT_ID",
     "THREADS_COOKIES_FILE",
+    "YOUTUBE_COOKIES_FILE",
 )
 
 
@@ -75,6 +76,7 @@ def test_values(clean_env: pytest.MonkeyPatch, tmp_path: Path) -> None:
         ("MAX_PARALLEL_JOBS", "many", "MAX_PARALLEL_JOBS must be a whole number"),
         ("COOKIES_FILE", "/no/such/cookies.txt", "not a file"),
         ("THREADS_COOKIES_FILE", "/no/such/cookies.txt", "THREADS_COOKIES_FILE points to"),
+        ("YOUTUBE_COOKIES_FILE", "/no/such/cookies.txt", "YOUTUBE_COOKIES_FILE points to"),
     ],
 )
 def test_wrong_settings_say_what_is_wrong(

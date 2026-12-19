@@ -141,3 +141,25 @@ def test_each_platform_signs_in_with_its_own_cookies(tmp_path: Path, link: Link,
     ):
         asyncio.run(sources.collect(link, tmp_path, settings))
     assert fetch_video.await_args.args[3] == (Path(signed) if signed else None)
+
+
+SHARE = Link("threads", "https://www.threads.com/share/S1", share=True)
+SHARED_POST = Link("threads", "https://www.threads.com/@nat.k/post/T1")
+
+
+@pytest.mark.parametrize("cookies", [Path("threads.txt"), None])
+def test_a_threads_share_link_turned_away_is_tried_again_signed_in(tmp_path: Path, cookies) -> None:
+    settings = dataclasses.replace(config(), threads_cookies=cookies)
+    resolve = AsyncMock(side_effect=[fetch.FetchError("led to no post"), SHARED_POST])
+    with (
+        patch.object(fetch, "resolve", resolve),
+        patch.object(threads, "cookie_header", return_value="sessionid=1"),
+        patch.object(threads, "fetch_post", AsyncMock(return_value=THREAD)),
+    ):
+        if cookies is None:
+            with pytest.raises(fetch.FetchError):
+                asyncio.run(sources.collect(SHARE, tmp_path, settings))
+            assert resolve.await_count == 1
+            return
+        assert asyncio.run(sources.collect(SHARE, tmp_path, settings)) == (SHARED_POST, THREAD)
+    assert resolve.await_args_list[1].args == (SHARE, None, "sessionid=1")

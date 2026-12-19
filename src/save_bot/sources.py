@@ -14,7 +14,14 @@ from .post import Post
 
 async def collect(link: Link, directory: Path, config: Config) -> tuple[Link, fetch.Video | Post]:
     """The post behind a link: one video, or text with photos and videos. Also the link, resolved."""
-    link = await fetch.resolve(link, config.proxy_to(link.platform))
+    try:
+        link = await fetch.resolve(link, config.proxy_to(link.platform))
+    except fetch.FetchError:
+        # Threads now and then turns a server away from a share link; a signed-in visitor gets through
+        if link.platform != "threads" or not config.threads_cookies:
+            raise
+        cookie = await asyncio.to_thread(threads.cookie_header, config.threads_cookies)
+        link = await fetch.resolve(link, config.proxy_to(link.platform), cookie)
     limit, cookies, proxy = config.upload_limit, config.cookies, config.proxy_to(link.platform)
     if link.platform == "threads":
         return link, await threads.fetch_post(link, directory, limit, proxy, config.threads_cookies)

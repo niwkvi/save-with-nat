@@ -223,8 +223,10 @@ POST_IN_PAGE = re.compile(
 )
 
 
-async def resolve(link: Link, proxy: str | None = None) -> Link:
-    """Follow a share link to the post it stands for. Other links are returned as they are."""
+async def resolve(link: Link, proxy: str | None = None, cookie: str | None = None) -> Link:
+    """Follow a share link to the post it stands for. Other links are returned as they are.
+
+    A Cookie header goes to the share link's own site only: aiohttp drops it on a redirect elsewhere."""
     if not link.share:
         return link
     timeout = aiohttp.ClientTimeout(total=15)
@@ -234,7 +236,12 @@ async def resolve(link: Link, proxy: str | None = None) -> Link:
         async with (
             aiohttp.ClientSession(timeout=timeout) as session,
             # aiohttp speaks only HTTP proxies; with a SOCKS one, Instagram is opened directly
-            session.get(link.url, proxy=http_only(proxy), max_redirects=5) as response,
+            session.get(
+                link.url,
+                proxy=http_only(proxy),
+                max_redirects=5,
+                headers={"Cookie": cookie} if cookie else None,
+            ) as response,
         ):
             final = str(response.url)
             page = await read_page(response, 2_000_000)
@@ -248,7 +255,7 @@ async def resolve(link: Link, proxy: str | None = None) -> Link:
             continue
         if found and not found.share and found.platform == link.platform:
             return found
-    raise FetchError(f"{link.url} led to no post")
+    raise FetchError(f"{link.url} led to no post, but to {final}")
 
 
 async def read_page(response: aiohttp.ClientResponse, limit: int) -> str:

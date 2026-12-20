@@ -9,7 +9,8 @@ from urllib.parse import parse_qs, urlsplit
 
 Platform = Literal["instagram", "tiktok", "threads"]
 
-INSTAGRAM_HOSTS = {"instagram.com", "www.instagram.com", "m.instagram.com"}
+# applink is what the website's "open in the app" button leads to
+INSTAGRAM_HOSTS = {"instagram.com", "www.instagram.com", "m.instagram.com", "applink.instagram.com"}
 TIKTOK_HOSTS = {"tiktok.com", "www.tiktok.com", "m.tiktok.com"}
 TIKTOK_SHORT_HOSTS = {"vm.tiktok.com", "vt.tiktok.com"}
 THREADS_HOSTS = {"threads.com", "www.threads.com", "threads.net", "www.threads.net"}

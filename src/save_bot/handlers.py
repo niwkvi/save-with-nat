@@ -33,26 +33,33 @@ from .post import Media, Post
 
 logger = logging.getLogger(__name__)
 
-PER_USER = 3  # links one person can have in progress at once
+PER_USER = 3  # links one person can have downloading at once; the rest wait their turn
+QUEUE_LIMIT = 30  # links one person can have in progress and waiting together
 
 
 class Jobs:
-    """Downloads in progress: a cap for the whole bot, and one per person so nobody crowds out the rest."""
+    """Downloads in progress: a cap for the whole bot, and one per person so nobody crowds out the rest.
+
+    Links over a person's cap wait in line rather than being turned away: forwarding a dozen at once is
+    normal."""
 
     def __init__(self, parallel: int) -> None:
         self.slots = asyncio.Semaphore(parallel)
-        self.per_user: Counter[int] = Counter()
+        self.per_user: Counter[int] = Counter()  # each person's links, downloading and waiting
+        self.user_slots: dict[int, asyncio.Semaphore] = {}
         self.idle = asyncio.Event()  # set while nothing is in progress, so a restart can wait for it
         self.idle.set()
 
     def start(self, user_id: int) -> None:
         self.per_user[user_id] += 1
+        self.user_slots.setdefault(user_id, asyncio.Semaphore(PER_USER))
         self.idle.clear()
 
     def finish(self, user_id: int) -> None:
         self.per_user[user_id] -= 1
         if not self.per_user[user_id]:
             del self.per_user[user_id]
+            del self.user_slots[user_id]
         if not self.per_user:
             self.idle.set()
 
@@ -117,7 +124,7 @@ async def on_text(
         await message.answer(ui.NO_LINK)
         return
     user_id = message.from_user.id
-    if jobs.per_user[user_id] >= PER_USER:
+    if jobs.per_user[user_id] >= QUEUE_LIMIT:
         await message.answer(ui.BUSY, reply_parameters=replying(message))
         return
     jobs.start(user_id)
@@ -134,7 +141,7 @@ async def save(
     async with Status(bot, message.chat.id) as status:
         with TemporaryDirectory(prefix="save-bot-") as temp:
             try:
-                async with jobs.slots:
+                async with jobs.user_slots[message.from_user.id], jobs.slots:
                     link, found = await sources.collect(link, Path(temp), config)
             except fetch.FetchError as exc:
                 # the status goes first, or it would say "sending video" over the apology

@@ -145,23 +145,40 @@ def test_allowed_users_keep_the_bot_private() -> None:
     assert sum(isinstance(c, SendVideo) for c in calls) == 1
 
 
-def test_one_person_cannot_queue_endless_links() -> None:
+def links_at_once(count: int) -> tuple[list, int]:
+    """Send count links at once while downloads hang; what came out, and the most downloading together."""
     release = asyncio.Event()
+    running = most = 0
 
     async def slow(*args, **kwargs):
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
         await release.wait()
+        running -= 1
         return await sample(*args, **kwargs)
 
     async def scenario() -> list:
-        updates = [message(REEL, update_id=i) for i in range(1, handlers.PER_USER + 2)]
-        task = asyncio.create_task(deliver(updates, slow))
+        updates = [message(REEL, update_id=i) for i in range(1, count + 1)]
+        task = asyncio.create_task(deliver(updates, slow, config(max_parallel_jobs=10)))
         await asyncio.sleep(0.05)
         release.set()
         return await task
 
-    calls = asyncio.run(scenario())
+    return asyncio.run(scenario()), most
+
+
+def test_links_over_the_cap_wait_their_turn() -> None:
+    calls, most = links_at_once(handlers.PER_USER + 4)
+    assert texts(calls) == []
+    assert sum(isinstance(c, SendVideo) for c in calls) == handlers.PER_USER + 4
+    assert most == handlers.PER_USER
+
+
+def test_one_person_cannot_queue_endless_links() -> None:
+    calls, _ = links_at_once(handlers.QUEUE_LIMIT + 1)
     assert texts(calls) == [ui.BUSY]
-    assert sum(isinstance(c, SendVideo) for c in calls) == handlers.PER_USER
+    assert sum(isinstance(c, SendVideo) for c in calls) == handlers.QUEUE_LIMIT
 
 
 def test_unexpected_errors_reach_the_user_and_the_admin() -> None:

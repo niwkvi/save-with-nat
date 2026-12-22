@@ -36,7 +36,7 @@ NO_VIDEO = "There's nothing I can send from this post"
 FAILED = "Couldn't get this one. It may be private, removed or not available in my region"
 TOO_LARGE = "This video is larger than Telegram lets me send"
 NOT_SENT = "Telegram didn't take this one. Try again in a moment"
-BUSY = "Still on your earlier links. Send this one once they're in"
+BUSY = "That's a lot at once. Send this one again once the earlier links are in"
 PRIVATE = "This bot is private, sorry"
 ERROR = "Something went wrong on my side. Try again in a moment"
 # a message needs some text: under an album with no caption or author, where it came from

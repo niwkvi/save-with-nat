@@ -384,6 +384,58 @@ def test_a_stopping_bot_waits_for_links_in_progress() -> None:
     asyncio.run(scenario())
 
 
+def test_a_stopping_bot_passes_links_still_waiting_to_the_next_one() -> None:
+    from aiohttp import web
+
+    import save_bot
+
+    received: list[tuple[str, dict]] = []
+
+    async def webhook(request: web.Request) -> web.Response:
+        received.append((request.headers.get("X-Telegram-Bot-Api-Secret-Token", ""), await request.json()))
+        return web.Response()
+
+    async def hang(*args, **kwargs):
+        await asyncio.Event().wait()
+
+    async def scenario() -> list:
+        app = web.Application()
+        app.router.add_post("/webhook", webhook)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        port = site._server.sockets[0].getsockname()[1]
+        dp = build_dispatcher(config())
+        try:
+            async with Bot(TOKEN) as bot:
+                with (
+                    patch.object(Bot, "__call__", new_callable=AsyncMock) as telegram,
+                    patch.object(fetch, "fetch_video", side_effect=hang),
+                    patch.object(save_bot, "HANDOFF_AFTER", 0.05),
+                ):
+                    text = f"{REEL} https://vm.tiktok.com/ZM1/"
+                    handling = asyncio.create_task(dp.feed_update(bot, message(text, update_id=7)))
+                    await asyncio.sleep(0.05)
+                    url = f"http://127.0.0.1:{port}/webhook"
+                    await asyncio.wait_for(save_bot.finish_in_progress(dp, url, "s3cret"), 5)
+                    await asyncio.wait_for(handling, 1)
+                    assert dp["jobs"].idle.is_set()
+                    return [c.args[0] for c in telegram.call_args_list]
+        finally:
+            await runner.cleanup()
+
+    calls = asyncio.run(scenario())
+    assert texts(calls) == []  # nothing was sent from here: the next bot answers
+    assert sorted(update["message"]["text"] for _, update in received) == sorted(
+        [REEL, "https://vm.tiktok.com/ZM1/"]
+    )
+    for secret, update in received:
+        assert secret == "s3cret"
+        assert update["message"]["message_id"] == 17  # answered as a reply to the same message
+        assert update["message"]["from"]["id"] == NAT
+
+
 def statuses(calls: list) -> list[str]:
     return [c.action for c in calls if isinstance(c, SendChatAction)]
 

@@ -9,6 +9,7 @@ import logging
 import os
 import signal
 
+import aiohttp
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.client.session.aiohttp import AiohttpSession
@@ -157,7 +158,7 @@ async def run() -> None:
                 loop.add_signal_handler(sig, stop.set)
             try:
                 await stop.wait()
-                await finish_in_progress(dp)
+                await finish_in_progress(dp, config.webhook_url + WEBHOOK_PATH, webhook_secret(bot.token))
             finally:
                 await runner.cleanup()
             return
@@ -167,18 +168,37 @@ async def run() -> None:
         await finish_in_progress(dp)
 
 
-# seconds a stopping bot waits for links in progress and in line: Render waits up to 300 before
-# it kills the process, when its shutdown delay is set to that
-FINISH_TIMEOUT = 290
+FINISH_TIMEOUT = 150  # seconds a stopping bot waits for links in progress
+# Render's free plan stops the old instance 30 seconds after asking: by then the links not yet being
+# sent go to the new one, through the webhook, which Render already points there
+HANDOFF_AFTER = 20
+SENDING_TIMEOUT = 8  # for what is being sent at that moment to finish
 
 
-async def finish_in_progress(dp: Dispatcher) -> None:
+async def finish_in_progress(dp: Dispatcher, webhook: str | None = None, secret: str | None = None) -> None:
     jobs: handlers.Jobs = dp["jobs"]
     if jobs.idle.is_set():
         return
     logging.info("Finishing the links in progress before stopping")
     with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(jobs.idle.wait(), FINISH_TIMEOUT)
+        await asyncio.wait_for(jobs.idle.wait(), HANDOFF_AFTER if webhook else FINISH_TIMEOUT)
+    if jobs.idle.is_set() or not webhook:
+        return
+    passed = list(jobs.unsent.items())
+    for task, _ in passed:
+        task.cancel()
+    logging.info("Passing %d links on to the bot taking over", len(passed))
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=5)) as session:
+        for _, update in passed:
+            try:
+                async with session.post(
+                    webhook, json=update, headers={"X-Telegram-Bot-Api-Secret-Token": secret or ""}
+                ) as response:
+                    response.raise_for_status()
+            except (aiohttp.ClientError, TimeoutError) as exc:
+                logging.warning("Could not pass on %s: %s", update["message"]["text"], exc)
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(jobs.idle.wait(), SENDING_TIMEOUT)
 
 
 def main() -> None:

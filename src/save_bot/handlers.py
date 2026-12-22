@@ -47,6 +47,8 @@ class Jobs:
         self.slots = asyncio.Semaphore(parallel)
         self.per_user: Counter[int] = Counter()  # each person's links, downloading and waiting
         self.user_slots: dict[int, asyncio.Semaphore] = {}
+        # links not being sent yet, each with an update for it alone: a stopping bot passes them on
+        self.unsent: dict[asyncio.Task, dict] = {}
         self.idle = asyncio.Event()  # set while nothing is in progress, so a restart can wait for it
         self.idle.set()
 
@@ -139,13 +141,33 @@ async def on_text(
         try:
             await save(message, bot, link, config, jobs, texts, ui.signature(bot_username))
         finally:
+            jobs.unsent.pop(asyncio.current_task(), None)
             jobs.finish(user_id)
 
     # each link of a message is its own download; an unexpected error still reaches on_error
-    results = await asyncio.gather(*(saving(link) for link in taken), return_exceptions=True)
+    tasks = [asyncio.create_task(saving(link)) for link in taken]
+    for task, link in zip(tasks, taken, strict=True):
+        jobs.unsent[task] = handoff(message, link)
+    results = await asyncio.gather(*tasks, return_exceptions=True)
     for result in results:
-        if isinstance(result, BaseException):
+        # a link passed on to the bot taking over is cancelled here
+        if isinstance(result, BaseException) and not isinstance(result, asyncio.CancelledError):
             raise result
+
+
+def handoff(message: Message, link: Link) -> dict:
+    """An update with this link alone, answered as a reply to the same message: what a stopping bot
+    sends to the one taking over."""
+    return {
+        "update_id": 0,
+        "message": {
+            "message_id": message.message_id,
+            "date": int(message.date.timestamp()),
+            "chat": message.chat.model_dump(mode="json", exclude_none=True),
+            "from": message.from_user.model_dump(mode="json", exclude_none=True),
+            "text": link.url,
+        },
+    }
 
 
 async def save(
@@ -158,6 +180,7 @@ async def save(
                 async with jobs.user_slots[message.from_user.id], jobs.slots:
                     link, found = await sources.collect(link, Path(temp), config)
             except fetch.FetchError as exc:
+                jobs.unsent.pop(asyncio.current_task(), None)
                 # the status goes first, or it would say "sending video" over the apology
                 await status.stop()
                 if not isinstance(exc, (fetch.NoVideo, fetch.TooLarge)):
@@ -166,6 +189,8 @@ async def save(
                     failure(exc), reply_markup=ui.original_kb(link.url), reply_parameters=reply
                 )
                 return
+            # being sent now: passed on halfway, it would come twice
+            jobs.unsent.pop(asyncio.current_task(), None)
             await status.switch(sending(found))
             try:
                 await deliver(message, link, found, texts, reply, sign)

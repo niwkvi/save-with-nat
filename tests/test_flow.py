@@ -44,8 +44,12 @@ def config(**overrides) -> Config:
     return Config(**(values | overrides))
 
 
-def message(text: str, user: int = NAT, chat_type: str = "private", update_id: int = 1) -> Update:
+def message(
+    text: str, user: int = NAT, chat_type: str = "private", update_id: int = 1, hidden: list | None = None
+) -> Update:
     chat_id = user if chat_type == "private" else -100
+    # links behind words: (offset, length, url)
+    entities = [{"type": "text_link", "offset": o, "length": n, "url": u} for o, n, u in hidden or []]
     return Update.model_validate(
         {
             "update_id": update_id,
@@ -53,6 +57,7 @@ def message(text: str, user: int = NAT, chat_type: str = "private", update_id: i
                 "message_id": 10 + update_id,
                 "date": 0,
                 "text": text,
+                "entities": entities,
                 "chat": {"id": chat_id, "type": chat_type},
                 "from": {"id": user, "is_bot": False, "first_name": "Nat"},
             },
@@ -341,6 +346,25 @@ def test_an_instagram_album_keeps_its_caption_behind_the_button() -> None:
     assert isinstance(album, SendMediaGroup)
     assert footer.text == "<b>@nat.k</b>"
     assert [b.text for b in footer.reply_markup.inline_keyboard[0]] == ["📝 Text", "🔗 Open"]
+
+
+def test_every_link_of_a_message_comes_back() -> None:
+    text = f"{REEL}\nhttps://vm.tiktok.com/ZM1/\nhttps://www.instagram.com/reel/R2/"
+    calls = asyncio.run(deliver([message(text)], sample))
+    assert sum(isinstance(c, SendVideo) for c in calls) == 3
+    assert texts(calls) == []
+
+
+def test_a_link_hidden_behind_a_word() -> None:
+    calls = asyncio.run(deliver([message("watch this", hidden=[(0, 5, REEL)])], sample))
+    assert sum(isinstance(c, SendVideo) for c in calls) == 1
+
+
+def test_a_message_over_the_cap_saves_what_fits() -> None:
+    links = "\n".join(f"https://www.instagram.com/reel/R{n}/" for n in range(handlers.QUEUE_LIMIT + 2))
+    calls = asyncio.run(deliver([message(links)], sample, config(max_parallel_jobs=10)))
+    assert texts(calls) == [ui.BUSY]
+    assert sum(isinstance(c, SendVideo) for c in calls) == handlers.QUEUE_LIMIT
 
 
 def test_a_stopping_bot_waits_for_links_in_progress() -> None:

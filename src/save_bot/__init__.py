@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import logging
 import os
+import signal
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -148,11 +149,17 @@ async def run() -> None:
                 allowed_updates=dp.resolve_used_update_types(),
             )
             logging.info("Taking updates by webhook at %s%s", config.webhook_url, WEBHOOK_PATH)
+            # Render stops the old instance with SIGTERM once a new one is up, and Python would end at
+            # once on it: caught, it lets the links still in line be sent first, while the server stays up
+            stop = asyncio.Event()
+            loop = asyncio.get_running_loop()
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                loop.add_signal_handler(sig, stop.set)
             try:
-                await asyncio.Event().wait()  # serve until the process is stopped
+                await stop.wait()
+                await finish_in_progress(dp)
             finally:
                 await runner.cleanup()
-                await finish_in_progress(dp)
             return
         await prepare_polling(bot, config.take_over_webhook)
         # a stop signal ends polling, but links already in progress are still sent before the bot exits
@@ -160,7 +167,9 @@ async def run() -> None:
         await finish_in_progress(dp)
 
 
-FINISH_TIMEOUT = 150  # seconds a stopping bot waits for links in progress
+# seconds a stopping bot waits for links in progress and in line: Render waits up to 300 before
+# it kills the process, when its shutdown delay is set to that
+FINISH_TIMEOUT = 290
 
 
 async def finish_in_progress(dp: Dispatcher) -> None:

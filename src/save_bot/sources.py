@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import fetch, gallery, instagram, threads
 from .config import Config
-from .links import Link, Unsupported, find_link
+from .links import Link, Unsupported, find_link, unwrap
 from .post import Media, Post
 
 logger = logging.getLogger(__name__)
@@ -30,8 +30,9 @@ async def collect(link: Link, directory: Path, config: Config) -> tuple[Link, fe
         post = await threads.fetch_post(link, directory, limit, proxy, config.threads_cookies)
         if post.attached and not post.media:
             post.media = await attached_media(post.attached, directory, config)
-            if not post.text and not post.media:
-                raise fetch.FetchError(f"{link.url}: only a link, and nothing to send from it")
+            if not post.media:
+                # an article, a video elsewhere, or a reel that didn't come: the link itself, to open
+                post.text = "\n\n".join(part for part in (post.text, unwrap(post.attached)) if part)
         return link, post
     if link.platform == "tiktok" and "/photo/" in link.url:
         return link, await gallery.fetch_gallery(link.url, directory, limit, None, proxy)

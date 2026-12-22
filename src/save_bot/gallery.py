@@ -19,7 +19,7 @@ from .post import PHOTO_TYPES, VIDEO_TYPES, Media, Post
 
 logger = logging.getLogger(__name__)
 
-MAX_ITEMS = 20
+MAX_ITEMS = 100  # a post of more comes in its first hundred, ten to an album
 PHOTO_LIMIT = 10 * 1024 * 1024  # Telegram takes photos up to 10 MB
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import parse_qs, urlsplit
@@ -107,19 +108,35 @@ def unwrap(raw: str) -> str:
     return query.get(key, [raw])[0]
 
 
-def find_link(text: str) -> Link | None:
-    """The first supported link in a message. Shared links often come with words around them.
+def find_links(text: str, hidden: Iterable[tuple[int, str]] = ()) -> list[Link]:
+    """Every supported link in a message, in the order they come, each once. Shared links often come
+    with words around them, and a forwarded message can carry several.
 
-    Raises Unsupported when the message has links to these sites, but none the bot can save.
+    hidden: links put behind words, which the text doesn't show, with their place in it as Telegram
+    counts it (in UTF-16 code units). Raises Unsupported when the message has links to these sites, but
+    none the bot can save.
     """
+    shown = [(utf16_length(text[: match.start()]), match.group()) for match in URL.finditer(text[:4096])]
+    links: list[Link] = []
     unsupported = None
-    for match in URL.finditer(text[:4096]):
-        raw = unwrap(match.group().rstrip(".,!?)]}»"))
+    for _, raw in sorted([*shown, *hidden], key=lambda item: item[0]):
         try:
-            if link := canonical(raw):
-                return link
+            link = canonical(unwrap(raw.rstrip(".,!?)]}»")))
         except Unsupported as exc:
             unsupported = unsupported or exc
-    if unsupported:
+            continue
+        if link and link not in links:
+            links.append(link)
+    if unsupported and not links:
         raise unsupported
-    return None
+    return links
+
+
+def find_link(text: str) -> Link | None:
+    """The first supported link in the text, or None. Raises Unsupported like find_links."""
+    links = find_links(text)
+    return links[0] if links else None
+
+
+def utf16_length(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2

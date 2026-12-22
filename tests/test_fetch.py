@@ -263,3 +263,45 @@ def test_a_failure_is_logged_with_the_warnings_before_it() -> None:
     told = "WARNING: [Instagram] Login required | ERROR: Requested format is not available"
     assert fetch.reason(stderr, 1) == told
     assert fetch.reason(b"", 1) == "1"
+
+
+def stepping_down(sizes: list[int | None]):
+    """yt-dlp runs that give, one after another, a video of each size: None is one stopped on the way.
+
+    Each run's quality is a step below the last, as from 1080 to 720 to 540."""
+    runs: list[tuple] = []
+
+    async def spawn(*args, cwd, **_):
+        side = [1080, 720, 540, 360][len(runs)]
+        size = sizes[len(runs)]
+        runs.append(args)
+        directory = Path(cwd)
+        (directory / "video.info.json").write_text(json.dumps({"width": side, "height": side * 16 // 9}))
+        if size is not None:
+            (directory / "video.mp4").write_bytes(b"\0" * size)
+        process = AsyncMock()
+        process.communicate.return_value = (b"", b"")
+        process.returncode = 0
+        return process
+
+    spawn.runs = runs
+    return spawn
+
+
+def sorts(spawn) -> list[str | None]:
+    return [args[args.index("--format-sort") + 1] if "--format-sort" in args else None for args in spawn.runs]
+
+
+def test_a_video_over_the_limit_comes_in_a_lower_quality(tmp_path: Path) -> None:
+    spawn = stepping_down([None, LIMIT + 1, 500])
+    video = run(REEL, tmp_path, spawn)
+    assert video.path.stat().st_size == 500
+    tenth_under = f"{LIMIT * 9 // 10 // 1024}KiB"
+    assert sorts(spawn) == [None, f"res:1079,size:{tenth_under}", f"res:719,size:{tenth_under}"]
+
+
+def test_too_large_in_every_quality_tried(tmp_path: Path) -> None:
+    spawn = stepping_down([None, None, None, None])
+    with pytest.raises(fetch.TooLarge):
+        run(REEL, tmp_path, spawn)
+    assert len(spawn.runs) == 1 + fetch.SMALLER_TRIES

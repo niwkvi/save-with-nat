@@ -28,7 +28,7 @@ from aiogram.types import (
 
 from . import fetch, sources, ui
 from .config import Config
-from .links import Link, Unsupported, find_link
+from .links import Link, Unsupported, find_links
 from .post import Media, Post
 
 logger = logging.getLogger(__name__)
@@ -115,23 +115,37 @@ async def cmd_help(message: Message) -> None:
 async def on_text(
     message: Message, bot: Bot, config: Config, jobs: Jobs, texts: Texts, bot_username: str = ""
 ) -> None:
+    entities = message.entities or message.caption_entities or []
+    # a channel post often hides its link behind a word
+    hidden = [(item.offset, item.url) for item in entities if item.type == "text_link" and item.url]
     try:
-        link = find_link(message.text or message.caption or "")
+        links = find_links(message.text or message.caption or "", hidden)
     except Unsupported:
         await message.answer(ui.NOT_YET, reply_parameters=replying(message))
         return
-    if not link:
+    if not links:
         await message.answer(ui.NO_LINK)
         return
     user_id = message.from_user.id
-    if jobs.per_user[user_id] >= QUEUE_LIMIT:
-        await message.answer(ui.BUSY, reply_parameters=replying(message))
-        return
-    jobs.start(user_id)
-    try:
-        await save(message, bot, link, config, jobs, texts, ui.signature(bot_username))
-    finally:
-        jobs.finish(user_id)
+    taken = []
+    for link in links:
+        if jobs.per_user[user_id] >= QUEUE_LIMIT:
+            await message.answer(ui.BUSY, reply_parameters=replying(message))
+            break
+        jobs.start(user_id)  # counted at once, so a restart waits for the links still in line
+        taken.append(link)
+
+    async def saving(link: Link) -> None:
+        try:
+            await save(message, bot, link, config, jobs, texts, ui.signature(bot_username))
+        finally:
+            jobs.finish(user_id)
+
+    # each link of a message is its own download; an unexpected error still reaches on_error
+    results = await asyncio.gather(*(saving(link) for link in taken), return_exceptions=True)
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
 
 
 async def save(

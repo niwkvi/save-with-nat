@@ -187,12 +187,16 @@ def test_a_reel_attached_to_a_thread_comes_with_its_text(tmp_path: Path) -> None
     "attached",
     ["https://example.com/a", "https://www.instagram.com/nat.k/", "https://www.threads.com/@nat.k/post/T2"],
 )
-def test_other_attached_links_leave_the_text_alone(tmp_path: Path, attached: str) -> None:
-    assert collect_thread(tmp_path, "Look", attached) == ("Look", [], ["threads"])
+def test_other_attached_links_end_the_text(tmp_path: Path, attached: str) -> None:
+    assert collect_thread(tmp_path, "Look", attached) == (f"Look\n\n{attached}", [], ["threads"])
 
 
-def test_an_attached_reel_that_fails_leaves_the_text(tmp_path: Path) -> None:
+def test_an_attached_link_is_unwrapped_from_its_redirect(tmp_path: Path) -> None:
+    wrapped = "https://l.threads.com/?u=https%3A%2F%2Fexample.com%2Fa%3Fb%3D1&e=x"
+    assert collect_thread(tmp_path, "", wrapped)[0] == "https://example.com/a?b=1"
+
+
+def test_an_attached_reel_that_fails_leaves_its_link(tmp_path: Path) -> None:
     failed = fetch.TooLarge("x")
-    assert collect_thread(tmp_path, "Look", ATTACHED_REEL, failed)[:2] == ("Look", [])
-    with pytest.raises(fetch.FetchError):  # no text either: there is nothing to send
-        collect_thread(tmp_path, "", ATTACHED_REEL, failed)
+    reel = "https://www.instagram.com/reel/R1/"
+    assert collect_thread(tmp_path, "Look", ATTACHED_REEL, failed)[:2] == (f"Look\n\n{reel}", [])

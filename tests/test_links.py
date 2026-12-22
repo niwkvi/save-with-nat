@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from save_bot.links import Link, Unsupported, find_link
+from save_bot.links import Link, Unsupported, find_link, find_links
 
 REEL = "https://www.instagram.com/reel/Example123/"
 TIKTOK = "https://www.tiktok.com/@nat.k/video/7234567890123456789"
@@ -121,3 +121,23 @@ def test_links_inside_redirects(text: str) -> None:
 
 def test_a_redirect_to_another_site_is_no_link() -> None:
     assert find_link("https://www.google.com/url?url=https://example.com/a") is None
+
+
+def test_every_link_of_a_message_once_and_in_order() -> None:
+    text = f"first {REEL} then https://vm.tiktok.com/ZM1/ and {REEL} again"
+    assert find_links(text) == [Link("instagram", REEL), Link("tiktok", "https://vm.tiktok.com/ZM1/")]
+
+
+def test_links_hidden_behind_words_take_their_place() -> None:
+    # Telegram counts places in UTF-16: the emoji before "here" takes two
+    text = "🎬 here, and https://vm.tiktok.com/ZM1/"
+    assert find_links(text, [(3, REEL), (3, "https://example.com/")]) == [
+        Link("instagram", REEL),
+        Link("tiktok", "https://vm.tiktok.com/ZM1/"),
+    ]
+
+
+def test_an_unsupported_link_next_to_a_good_one_is_passed_over() -> None:
+    assert find_links(f"https://www.instagram.com/nat/ {REEL}") == [Link("instagram", REEL)]
+    with pytest.raises(Unsupported):
+        find_links("https://www.instagram.com/nat/", [(0, "https://www.instagram.com/stories/nat/1/")])

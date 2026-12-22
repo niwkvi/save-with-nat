@@ -276,6 +276,17 @@ def test_tiktok_photo_post_with_many_photos() -> None:
     assert sent == [("album", "pppp"), ("text", AUTHOR, [TEXT, OPEN])]
 
 
+def test_a_post_of_thirty_five_comes_whole_in_albums_of_ten() -> None:
+    sent, _ = run("https://www.tiktok.com/@nat.k/photo/1", gallery_dl=post("p" * 35, "Slides"))
+    assert sent == [
+        ("album", "p" * 10),
+        ("album", "p" * 10),
+        ("album", "p" * 10),
+        ("album", "p" * 5),
+        ("text", AUTHOR, [TEXT, OPEN]),
+    ]
+
+
 def test_tiktok_short_link_to_a_photo_post() -> None:
     # yt-dlp finds only the sound of a photo post, so gallery-dl takes it
     sent, _ = run("https://vt.tiktok.com/ZS1/", ytdlp=fails(fetch.NoVideo), gallery_dl=post("ppp", "Slides"))

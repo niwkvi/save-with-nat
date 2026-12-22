@@ -53,6 +53,13 @@ class NoVideo(FetchError):
 class TooLarge(FetchError):
     """The video is over the upload limit."""
 
+    def __init__(self, url: str, resolution: int | None = None) -> None:
+        super().__init__(url)
+        self.resolution = resolution  # the smaller side of the video that was too large, if known
+
+
+SMALLER_TRIES = 3  # lower qualities tried after the best one turns out too large
+
 
 @cache
 def ffmpeg() -> str:
@@ -64,7 +71,10 @@ def ffmpeg() -> str:
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
-def command(link: Link, max_bytes: int, cookies: Path | None, proxy: str | None) -> list[str]:
+def command(
+    link: Link, max_bytes: int, cookies: Path | None, proxy: str | None, below: int | None = None
+) -> list[str]:
+    """below: a resolution that was too large. The best quality under it is taken instead."""
     args = [
         sys.executable,
         "-m",
@@ -97,6 +107,10 @@ def command(link: Link, max_bytes: int, cookies: Path | None, proxy: str | None)
         "--output",
         "video.%(ext)s",
     ]
+    if below:
+        # Instagram gives no sizes, so the resolution steps down; where sizes are known, the largest
+        # that fits a tenth under the limit wins, the sound coming on top
+        args += ["--format-sort", f"res:{below - 1},size:{max_bytes * 9 // 10 // 1024}KiB"]
     if cookies:
         args += ["--cookies", str(cookies)]
     if proxy:
@@ -112,8 +126,28 @@ async def fetch_video(
     Without signing in first: most posts come through that way, and the account behind the cookies is
     used only when the anonymous try fails, so it draws less attention."""
     link = await resolve(link, proxy)
+
+    async def best_that_fits(directory: Path, jar: Path | None) -> tuple[Path, dict]:
+        try:
+            return await run_ytdlp(link, directory, max_bytes, jar, proxy)
+        except TooLarge as exc:
+            too_large = exc
+        # a long reel in full quality is often over Telegram's limit; a lower one still fits
+        for _ in range(SMALLER_TRIES):
+            if not too_large.resolution:
+                break
+            again = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=directory))
+            try:
+                return await run_ytdlp(link, again, max_bytes, jar, proxy, too_large.resolution)
+            except TooLarge as exc:
+                # the same resolution again means there is nothing lower
+                if exc.resolution and exc.resolution >= too_large.resolution:
+                    break
+                too_large = exc
+        raise too_large
+
     try:
-        output, info = await run_ytdlp(link, directory, max_bytes, None, proxy)
+        output, info = await best_that_fits(directory, None)
     except (NoVideo, TooLarge):
         raise
     except FetchError:
@@ -123,7 +157,7 @@ async def fetch_video(
         retry = Path(await asyncio.to_thread(tempfile.mkdtemp, dir=directory))
         # yt-dlp writes the cookie jar back; a copy per download keeps parallel downloads apart
         jar = Path(shutil.copy(cookies, retry / "cookies.txt"))
-        output, info = await run_ytdlp(link, retry, max_bytes, jar, proxy)
+        output, info = await best_that_fits(retry, jar)
     width, height, duration = await probe(output)
     return Video(
         output,
@@ -159,22 +193,30 @@ async def run_tool(args: list[str], directory: Path) -> tuple[int | None, bytes]
 
 
 async def run_ytdlp(
-    link: Link, directory: Path, max_bytes: int, cookies: Path | None, proxy: str | None
+    link: Link,
+    directory: Path,
+    max_bytes: int,
+    cookies: Path | None,
+    proxy: str | None,
+    below: int | None = None,
 ) -> tuple[Path, dict]:
-    returncode, stderr = await run_tool(command(link, max_bytes, cookies, proxy), directory)
+    returncode, stderr = await run_tool(command(link, max_bytes, cookies, proxy, below), directory)
 
     info = read_info(directory / "video.info.json")
     output = directory / "video.mp4"
     if info.get("vcodec") == "none":  # the chosen format is sound only
         raise NoVideo(link.url)
+    resolution = min(as_int(info.get("width")) or 0, as_int(info.get("height")) or 0) or None
     if not output.is_file():
-        if expected_size(info) > max_bytes:
-            raise TooLarge(link.url)
+        # yt-dlp skips a file it knows to be too large, and stops one that grows too large on the way,
+        # both without an error: Instagram tells no sizes in advance
+        if expected_size(info) > max_bytes or (returncode == 0 and info):
+            raise TooLarge(link.url, resolution)
         signed_in = " (signed in)" if cookies else ""
         logger.warning("yt-dlp gave no video for %s%s: %s", link.url, signed_in, reason(stderr, returncode))
         raise FetchError(link.url)
     if output.stat().st_size > max_bytes:
-        raise TooLarge(link.url)
+        raise TooLarge(link.url, resolution)
     return output, info
 
 

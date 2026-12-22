@@ -22,7 +22,7 @@ from .post import Media, Post
 
 TIMEOUT = aiohttp.ClientTimeout(total=90, sock_read=30)
 PHOTO_LIMIT = 10 * 1024 * 1024  # Telegram takes photos up to 10 MB
-MAX_ITEMS = 20
+MAX_ITEMS = 100  # a post of more comes in its first hundred, ten to an album
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
 
 
